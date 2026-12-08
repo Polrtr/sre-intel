@@ -127,6 +127,18 @@ goto finish
 echo.
 echo [SRE-INTEL] Preparando perfil temporal de optimizacion maxima...
 
+rem Override inherited graphics variables so they cannot silently cancel the profile.
+set "LARP_NATIVE_OUTPUT="
+set "LARP_NATIVE_SIZE="
+set "LARP_RESOLUTION=1280x720"
+set "LARP_UPSCALER=fsr"
+set "LARP_UPSCALER_SCALE=0.333"
+set "LARP_FRAME_RATE=30"
+set "LARP_TEXTURE_DETAIL=2"
+set "LARP_FRAME_GENERATION=0"
+set "LARP_SHARPENING=off"
+set "LARP_REFLEX=off"
+set "LARP_ANTILAG2=0"
 set "LARP_DSTORAGE_WORKERS=2"
 set "LARP_DSTORAGE_FILE_READS=2"
 set "LARP_DSTORAGE_STAGING_MB=16"
