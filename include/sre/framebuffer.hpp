@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,9 @@ struct Vertex {
 
 class Framebuffer {
 public:
-    Framebuffer(int width, int height);
+    Framebuffer(int width, int height,
+                std::size_t memory_limit_bytes =
+                    std::numeric_limits<std::size_t>::max());
 
     int width() const noexcept { return width_; }
     int height() const noexcept { return height_; }
