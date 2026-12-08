@@ -113,7 +113,7 @@ try {
     $env:LARP_FRAME_GENERATION = "4"
     $log = Invoke-Launcher -GameInput $gameExe -Language "1" -Choice "S" -MutateSettings $true
 
-    Assert-True ($log.Contains("ENV LARP_RESOLUTION=1280x720")) "maximum mode must force 720p over inherited resolution"
+    Assert-True ($log.Contains("ENV LARP_RESOLUTION=1280x720")) "maximum mode must force 720p over inherited resolution. Runtime stub report: $log"
     Assert-True ($log.Contains("ENV LARP_NATIVE_OUTPUT=<unset>")) "maximum mode must clear native output override"
     Assert-True ($log.Contains("ENV LARP_NATIVE_SIZE=<unset>")) "maximum mode must clear native size override"
     Assert-True ($log.Contains("ENV LARP_UPSCALER=fsr")) "maximum mode must force FSR selection"
