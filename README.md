@@ -19,7 +19,7 @@ SRE-INTEL is the experimental CPU-side rendering and graphics research component
 - [x] Native system RAM snapshot and conservative SRE allocation budget
 - [x] Framebuffer rejects allocations above the calculated SRE budget
 - [ ] Process working-set monitoring and full runtime allocation telemetry
-- [ ] Runtime hardware capability probe shared with launcher
+- [x] Windows DXGI/D3D12 hardware preflight (feature level, mesh-shader tier and memory snapshot)
 - [x] Temporary maximum-performance `settings.ini` handoff through the SRE launcher
 - [ ] Dynamic hardware-aware profile selection
 - [ ] Measured benchmark and memory telemetry bridge
@@ -78,7 +78,7 @@ This is native SRE-INTEL code, not copied from LARP-AMD. It does not free RAM, k
 
 ## Launcher de SRE-INTEL
 
-El wrapper de Windows está en launcher/SRE-INTEL.cmd. Compila primero el runtime LARP-AMD con CMake y después ejecuta el CMD desde el Explorador o desde una consola. Introduce la ruta de game_scarlett_master.exe (o la carpeta que lo contiene), elige uno de los siete idiomas originales de LARP-AMD o detección automática y decide si activar **Optimización máxima**.
+El wrapper de Windows está en launcher/SRE-INTEL.cmd. Compila primero el proyecto con CMake y después ejecuta el CMD desde el Explorador o desde una consola. Antes de iniciar LARP, el launcher ejecuta sre-hardware-check.exe si está disponible: enumera los adaptadores DXGI, consulta D3D12 y el nivel de mesh shaders, e informa RAM y memoria comprometible. El informe es orientativo y nunca bloquea el intento. Introduce la ruta de game_scarlett_master.exe (o la carpeta que lo contiene), elige uno de los siete idiomas originales de LARP-AMD o detección automática y decide si activar **Optimización máxima**.
 
 El perfil máximo aplica temporalmente profiles/max-performance.ini: 720p, FSR Ultra Performance si está disponible, texturas dos niveles más bajas, 30 FPS, frame generation y motion blur desactivados, efectos configurados al mínimo y menor concurrencia de DirectStorage. También omite la intro y vídeos Bink de una sola reproducción. LARP-AMD se ejecuta con el perfil Series S.
 
@@ -94,6 +94,8 @@ Para automatizar el launcher (por ejemplo, desde otro wrapper o un test) se pued
 | `SRE_LANG_TAG` | Etiqueta de idioma de LARP (`en`, `de`, `fr`, `pl`, `tr`, `zh-CN`, `zh-TW`, `auto`). Si falta, muestra el selector. |
 | `SRE_MAX_OPT` | `S` activa Optimización máxima; cualquier otro valor elige el inicio normal. Si falta, pregunta. |
 | `SRE_TITLE_ID` | Sobrescribe el ID de título detectado en `MicrosoftGame.config`; opcional, útil para pruebas o instalaciones con manifiesto personalizado. |
+
+En Windows, CMake también compila `sre-hardware-check.exe`, que consulta las capacidades reales del adaptador mediante DXGI/D3D12. No altera el controlador, la memoria ni el archivo de paginación. LARP-AMD indica que necesita mesh shaders y que algunas asignaciones pueden requerir alrededor de 11 GB; el diagnóstico puede avisar de incompatibilidades, pero no puede fabricar esas funciones de hardware. Consulta [docs/HARDWARE_CHECK.md](docs/HARDWARE_CHECK.md).
 
 El test `sre-launcher-smoke` compila un runtime simulado y prueba cuatro casos de Windows: perfil máximo y restauración byte a byte; archivo de ajustes temporal si no existía; recuperación de un respaldo tras cierre forzado; y restauración aunque el runtime devuelva error. No intenta iniciar un juego real.
 

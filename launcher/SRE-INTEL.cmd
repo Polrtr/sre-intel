@@ -57,6 +57,16 @@ if exist "%SRE_EXE%" (
 ) else (
     echo [SRE-INTEL] El medidor de RAM no esta compilado todavia.
 )
+set "SRE_HW_EXE=%SRE_ROOT%\build\Release\sre-hardware-check.exe"
+if not exist "%SRE_HW_EXE%" set "SRE_HW_EXE=%SRE_ROOT%\build\sre-hardware-check.exe"
+if exist "%SRE_HW_EXE%" (
+    echo.
+    echo [SRE-INTEL] Comprobando D3D12, mesh shaders y memoria...
+    "%SRE_HW_EXE%"
+) else (
+    echo [SRE-INTEL] Diagnostico D3D12 no compilado; se omitira esta comprobacion.
+)
+
 set "SRE_DATA_ROOT="
 set "SRE_TITLE_DATA="
 set "SETTINGS_FILE="

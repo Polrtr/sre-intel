@@ -28,6 +28,14 @@ add_executable(sre-intel src/main.cpp)
 target_link_libraries(sre-intel PRIVATE sre::core)
 sre_enable_warnings(sre-intel)
 
+if(WIN32)
+    # Native DXGI/D3D12 preflight; advisory only and never blocks game startup.
+    add_executable(sre-hardware-check src/hardware_check_win.cpp)
+    target_compile_features(sre-hardware-check PRIVATE cxx_std_17)
+    target_link_libraries(sre-hardware-check PRIVATE d3d12 dxgi)
+    sre_enable_warnings(sre-hardware-check)
+endif()
+
 if(BUILD_TESTING)
     add_executable(sre-tests tests/sre_tests.cpp)
     target_link_libraries(sre-tests PRIVATE sre::core)
