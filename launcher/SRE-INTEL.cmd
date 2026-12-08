@@ -6,19 +6,63 @@ title SRE-INTEL Launcher
 pushd "%~dp0.." >nul
 set "SRE_ROOT=%CD%"
 
-set "LARP_EXE=%SRE_ROOT%\third_party\larp-amd\target\release\larp.exe"
-if not exist "%LARP_EXE%" set "LARP_EXE=%SRE_ROOT%\bin\larp.exe"
-if not exist "%LARP_EXE%" (
-    echo.
-    echo [ERROR] No encuentro larp.exe.
-    echo Compila primero el runtime con:
-    echo cmake --build build --target larp-amd-runtime --config Release
-    echo.
+set "LARP_DIR=%SRE_ROOT%\\third_party\\larp-amd"
+set "LARP_EXE=%LARP_DIR%\\target\\release\\larp.exe"
+if not exist "%LARP_EXE%" set "LARP_EXE=%SRE_ROOT%\\bin\\larp.exe"
+
+rem ZIP downloads omit Git submodule contents. Fetch the pinned upstream source and build it automatically.
+if exist "%LARP_EXE%" goto larp_ready
+echo.
+echo [SRE-INTEL] LARP-AMD no esta instalado. Preparando runtime...
+where cargo >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Falta Rust/Cargo. Instala Rust desde https://rustup.rs y vuelve a abrir este launcher.
     pause
     popd
     exit /b 1
 )
-
+if not exist "%LARP_DIR%\\Cargo.toml" (
+    where git >nul 2>nul
+    if errorlevel 1 (
+        echo [ERROR] Falta Git para descargar LARP-AMD.
+        pause
+        popd
+        exit /b 1
+    )
+    if exist "%LARP_DIR%" rmdir /s /q "%LARP_DIR%"
+    git clone https://github.com/iceboerg00/larp-amd.git "%LARP_DIR%"
+    if errorlevel 1 (
+        echo [ERROR] No se pudo descargar LARP-AMD.
+        pause
+        popd
+        exit /b 1
+    )
+    git -C "%LARP_DIR%" checkout 6b5c936a56d376f6b3d24225be9cd855eae73b5a
+    if errorlevel 1 (
+        echo [ERROR] No se pudo fijar la version compatible de LARP-AMD.
+        pause
+        popd
+        exit /b 1
+    )
+)
+echo [SRE-INTEL] Compilando LARP-AMD. La primera vez puede tardar...
+pushd "%LARP_DIR%" >nul
+cargo build --release -p larp
+if errorlevel 1 (
+    popd
+    echo [ERROR] La compilacion de LARP-AMD fallo.
+    pause
+    popd
+    exit /b 1
+)
+popd
+if not exist "%LARP_EXE%" (
+    echo [ERROR] Cargo termino pero no encuentro target\\release\\larp.exe.
+    pause
+    popd
+    exit /b 1
+)
+:larp_ready
 echo.
 echo  ==========================================
 echo           SRE-INTEL ^| LAUNCHER
