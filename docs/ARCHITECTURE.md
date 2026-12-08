@@ -1,49 +1,71 @@
-# SRE-INTEL architecture (0.2.0)
+# SRE-INTEL architecture (0.3.0)
 
-## Current command path
+## Component layout
 
 ```text
-Future API-specific adapter
-        |
-        | normalizes supported operations
-        v
-ApiCommand (source tag + typed payload)
-        |
-        v
-CommandTranslator
-        |
-        | emits a supported internal command
-        v
-RenderCommand (SRE internal representation)
-        |
-        v
-SoftwareCommandExecutor
-        |
-        v
-Framebuffer (RGB + Z-buffer)
-        |
-        v
-PPM image
+LARP-AMD (pinned upstream submodule)
+  Windows Xbox-Series compatibility runtime
+  D3D12 host execution and shader/pipeline handling
+  upstream release launcher workflow
+              |
+              | separate process/build boundary
+              v
+SRE-INTEL
+  C++17 core library
+  normalized render-command IR
+  CPU framebuffer + Z-buffer
+  matrix transforms + homogeneous clipping
+  bounded OBJ geometry loader
+  tests and future performance advisor
 ```
 
-## What the translation layer does today
+LARP-AMD remains the game compatibility runtime. SRE-INTEL is a separate experimental renderer and diagnostics component. There is no live connection from SRE's CPU framebuffer into LARP's D3D12 command stream.
 
-The translator accepts two normalized operations: `ClearColor` and `DrawTriangle`. It validates command origin and vertex finiteness, converts each supported payload to the internal `RenderCommand` variant, and returns a clear error for unsupported operations.
+## SRE command path
 
-`Direct3D12Adapter` and `VulkanAdapter` are source labels only. No native API objects, command buffers, shaders, device drivers, or game processes are read or intercepted. A future adapter must translate real API state into the normalized SRE structures and be tested independently before it is considered supported.
+```text
+Normalized ApiCommand
+       |
+       v
+CommandTranslator
+       |
+       v
+RenderCommand
+       |
+       v
+SoftwareCommandExecutor
+       |
+       v
+Framebuffer (RGB + Z-buffer)
+```
 
-## Software backend
+The current translator accepts `ClearColor` and `DrawTriangle`. `Direct3D12Adapter` and `VulkanAdapter` are origin labels only. They do not capture native API objects, command buffers, shaders, device drivers, or game processes. Native adapters remain future work.
 
-The backend rasterizes screen-space triangles at pixel centers. It interpolates depth across the triangle and keeps the fragment with the smaller depth value. Clearing a frame resets color and depth. Memory accounting reports the RGB and float depth vector storage.
+## 3D geometry utilities
 
-## Deliberately separate component
+- `Mat4` uses row-major storage and column-vector transforms.
+- `clip_triangle` clips homogeneous clip-space coordinates against the six Direct3D/Vulkan clip planes (`-w <= x,y <= w`, `0 <= z <= w`) and triangulates the resulting polygon.
+- `load_obj` reads a deliberately limited OBJ subset (positions and faces), triangulates polygon faces, and enforces configurable file, vertex and triangle limits.
+- OBJ UVs, normals, materials, groups and texture loading are not implemented.
 
-A launcher/process-start component is not part of this repository. OpenCode can develop it separately. The renderer exposes a C++ library and a standalone demo; it does not own application discovery, game startup, patching, injection, DRM, or anti-cheat behavior.
+## LARP-AMD boundary
 
-## Next technical milestones
+LARP-AMD is pinned as a Git submodule under `third_party/larp-amd`. The root CMake project offers an explicit `larp-amd-runtime` target that invokes Cargo. It is not part of the default build because Rust, Windows SDK, DXC and the C++ build tools are separate prerequisites.
 
-1. Define and test clip-space conventions before adding transforms.
-2. Add homogeneous clipping and perspective-correct interpolation.
-3. Add indexed meshes and a bounded model loader.
-4. Add benchmark scenes with fixed resolution, command count, and repeatable timing.
-5. Prototype one documented API adapter at a time, beginning with a tiny standalone test program—not a commercial game integration.
+The upstream launcher/release packaging remains upstream-owned. SRE does not patch game files, bypass DRM/anti-cheat, inject code into a game, or claim to supply missing GPU capabilities.
+
+## First integration milestone
+
+Build a read-only hardware/profile advisor that reports:
+- OS and architecture;
+- CPU model and physical RAM;
+- Direct3D feature levels and mesh-shader support from documented Windows APIs;
+- adapter vendor/device/driver;
+- available memory and page-file status;
+- LARP-AMD's documented compatibility constraints.
+
+The advisor must recommend only settings that LARP itself exposes and must report unsupported hardware honestly. A later profile handoff should use documented LARP config keys and preserve the user's existing configuration.
+
+## Performance discipline
+
+Benchmark SRE's own deterministic scenes separately from LARP. Record resolution, triangle count, frame time, peak resident memory, compiler, CPU and build type. Never infer that a faster SRE microbenchmark makes an unrelated D3D12 game run faster.
