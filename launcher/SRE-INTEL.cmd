@@ -50,6 +50,9 @@ if not exist "%GAME_EXE%" (
 
 set "LARP_GAME_DIR=%GAME_DIR%"
 set "SRE_DATA_ROOT="
+set "SRE_TITLE_DATA="
+set "SETTINGS_FILE="
+set "BACKUP_FILE="
 if defined LARP_DATA_DIR set "SRE_DATA_ROOT=%LARP_DATA_DIR%"
 if not defined SRE_DATA_ROOT if defined LOCALAPPDATA set "SRE_DATA_ROOT=%LOCALAPPDATA%\larp\data"
 
@@ -193,16 +196,30 @@ if exist "%BACKUP_FILE%" (
 exit /b 0
 
 :restore_settings
-if "%HAD_SETTINGS%"=="1" (
-    if exist "%BACKUP_FILE%" copy /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
-    if errorlevel 1 (
-        echo [ERROR] No se pudo restaurar settings.ini.
-        echo El backup permanece en: "%BACKUP_FILE%"
-        exit /b 1
-    )
-    if exist "%BACKUP_FILE%" del /q "%BACKUP_FILE%"
-) else (
-    if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
+if "%HAD_SETTINGS%"=="1" goto restore_existing_settings
+if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
+if exist "%SETTINGS_FILE%" (
+    echo [ERROR] No se pudo quitar el settings.ini temporal.
+    exit /b 1
+)
+echo [SRE-INTEL] Configuracion original restaurada.
+exit /b 0
+
+:restore_existing_settings
+if not exist "%BACKUP_FILE%" (
+    echo [ERROR] Falta el backup de settings.ini; no se puede restaurar.
+    exit /b 1
+)
+copy /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
+if errorlevel 1 (
+    echo [ERROR] No se pudo restaurar settings.ini.
+    echo El backup permanece en: "%BACKUP_FILE%"
+    exit /b 1
+)
+del /q "%BACKUP_FILE%"
+if exist "%BACKUP_FILE%" (
+    echo [ERROR] settings.ini se restauro, pero no se pudo quitar el backup.
+    exit /b 1
 )
 echo [SRE-INTEL] Configuracion original restaurada.
 exit /b 0
