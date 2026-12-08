@@ -72,9 +72,15 @@ try {
             Remove-Item -Force $logPath
         }
 
+        $runnerPath = Join-Path $testRoot "run-launcher.cmd"
+        $runnerText = "@echo off" + $crlf +
+            'call "' + $launcherPath + '" < "' + $inputPath + '"' + $crlf +
+            "exit /b %ERRORLEVEL%" + $crlf
+        [System.IO.File]::WriteAllText($runnerPath, $runnerText, [System.Text.Encoding]::ASCII)
+
         $startInfo = New-Object System.Diagnostics.ProcessStartInfo
         $startInfo.FileName = $env:ComSpec
-        $startInfo.Arguments = '/d /c ""' + $launcherPath + '" < "' + $inputPath + '""'
+        $startInfo.Arguments = '/d /c ""' + $runnerPath + '""'
         $startInfo.WorkingDirectory = $projectRoot
         $startInfo.UseShellExecute = $false
         $startInfo.RedirectStandardOutput = $true
