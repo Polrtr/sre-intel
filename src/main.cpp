@@ -1,7 +1,9 @@
 #include "sre/framebuffer.hpp"
+#include "sre/memory.hpp"
 #include "sre/translation.hpp"
 
 #include <exception>
+#include <iomanip>
 #include <iostream>
 #include <string>
 
@@ -27,10 +29,13 @@ int main(int argc, char** argv) {
         int width = 640;
         int height = 360;
         std::string output = "sre-intel-output.ppm";
+        bool memory_report = false;
 
         for (int i = 1; i < argc; ++i) {
             const std::string argument = argv[i];
-            if (argument == "--width" && i + 1 < argc) {
+            if (argument == "--memory-report") {
+                memory_report = true;
+            } else if (argument == "--width" && i + 1 < argc) {
                 width = std::stoi(argv[++i]);
             } else if (argument == "--height" && i + 1 < argc) {
                 height = std::stoi(argv[++i]);
@@ -43,6 +48,39 @@ int main(int argc, char** argv) {
                 std::cerr << "Unknown or incomplete argument: " << argument << '\n';
                 return 2;
             }
+        }
+
+        if (memory_report) {
+            sre::SystemMemorySnapshot snapshot{};
+            std::string error;
+            if (!sre::query_system_memory(snapshot, error)) {
+                std::cerr << "Memory query failed: " << error << '\n';
+                return 3;
+            }
+
+            const auto budget = sre::calculate_memory_budget(snapshot);
+            constexpr double bytes_per_gib =
+                1024.0 * 1024.0 * 1024.0;
+            const auto gib = [](std::uint64_t bytes) {
+                return static_cast<double>(bytes) / bytes_per_gib;
+            };
+
+            std::cout << std::fixed << std::setprecision(2)
+                      << "SRE-INTEL system memory advisor\n"
+                      << "Installed RAM: " << gib(snapshot.total_physical_bytes)
+                      << " GiB\n"
+                      << "Available now: " << gib(budget.available_bytes)
+                      << " GiB\n"
+                      << "System memory load: "
+                      << snapshot.memory_load_percent << "%\n"
+                      << "Safety reserve: "
+                      << gib(budget.safety_reserve_bytes) << " GiB\n"
+                      << "Suggested SRE-INTEL soft budget: "
+                      << gib(budget.suggested_budget_bytes) << " GiB\n"
+                      << "\nThis is a planning limit for allocations owned by "
+                         "SRE-INTEL only.\n"
+                      << "It does not free RAM or limit LARP-AMD / the game.\n";
+            return 0;
         }
 
         sre::Framebuffer framebuffer(width, height);
