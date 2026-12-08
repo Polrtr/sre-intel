@@ -33,6 +33,24 @@ if(BUILD_TESTING)
     target_link_libraries(sre-tests PRIVATE sre::core)
     sre_enable_warnings(sre-tests)
     add_test(NAME sre-tests COMMAND sre-tests)
+
+    if(WIN32)
+        add_executable(larp-launcher-stub tests/launcher_stub.cpp)
+        sre_enable_warnings(larp-launcher-stub)
+
+        find_program(SRE_POWERSHELL_EXECUTABLE NAMES pwsh powershell)
+        if(SRE_POWERSHELL_EXECUTABLE)
+            add_test(NAME sre-launcher-smoke
+                COMMAND "${SRE_POWERSHELL_EXECUTABLE}"
+                    -NoProfile -ExecutionPolicy Bypass
+                    -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/launcher_smoke.ps1"
+                    -RepositoryRoot "${CMAKE_CURRENT_SOURCE_DIR}"
+                    -StubPath "$<TARGET_FILE:larp-launcher-stub>"
+            )
+        else()
+            message(STATUS "PowerShell not found; Windows launcher smoke test is disabled")
+        endif()
+    endif()
 endif()
 
 # LARP-AMD is a separate GPL-3.0-or-later runtime, pinned as a submodule.
