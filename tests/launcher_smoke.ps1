@@ -109,7 +109,7 @@ try {
     $env:LARP_FRAME_RATE = "60"
     $env:LARP_TEXTURE_DETAIL = "0"
     $env:LARP_FRAME_GENERATION = "4"
-    $log = Invoke-Launcher -GameInput $gameExe -Language "1" -Choice "S" -MutateSettings $true
+    $log = Invoke-Launcher -GameInput $gameExe -Language "en" -Choice "S" -MutateSettings $true
 
     Assert-True ($log.Contains("ENV LARP_RESOLUTION=1280x720")) "maximum mode must force 720p over inherited resolution. Runtime stub report: $log"
     Assert-True ($log.Contains("ENV LARP_NATIVE_OUTPUT=<unset>")) "maximum mode must clear native output override"
@@ -140,7 +140,7 @@ try {
     $secondExe = Join-Path $secondGame "game_scarlett_master.exe"
     [System.IO.File]::WriteAllText($secondExe, "test executable placeholder")
     $env:SRE_TEST_SETTINGS_PATH = Join-Path (Join-Path $dataRoot $secondId) "settings.ini"
-    $log = Invoke-Launcher -GameInput $secondGame -Language "2" -Choice "S"
+    $log = Invoke-Launcher -GameInput $secondGame -Language "de" -Choice "S"
     Assert-True ($log.Contains("upscaler_mode = ultra performance")) "folder-path launch must apply the maximum profile"
     Assert-True (-not (Test-Path $env:SRE_TEST_SETTINGS_PATH)) "temporary settings.ini must be removed when none existed before"
     Assert-True ($log.Contains("ARG1=--lang")) "launcher must pass the selected language to LARP"
@@ -152,7 +152,7 @@ try {
     $recoveryOriginal = "[picture]" + $crlf + "resolution = 1664x936" + $crlf + "; recovered original" + $crlf
     [System.IO.File]::WriteAllText($settingsPath, "TEMP PROFILE MUST BE REPLACED" + $crlf, [System.Text.Encoding]::ASCII)
     [System.IO.File]::WriteAllText($backupPath, $recoveryOriginal, [System.Text.Encoding]::ASCII)
-    $log = Invoke-Launcher -GameInput $gameExe -Language "8" -Choice "N"
+    $log = Invoke-Launcher -GameInput $gameExe -Language "auto" -Choice "N"
     Assert-True ($log.Contains("resolution = 1664x936")) "normal mode must see the recovered original settings"
     Assert-True ((Read-Text $settingsPath) -ceq $recoveryOriginal) "recovery must restore original settings exactly"
     Assert-True (-not (Test-Path $backupPath)) "recovered backup must be removed"
