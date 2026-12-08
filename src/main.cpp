@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
             } else if (argument == "--output" && i + 1 < argc) {
                 output = argv[++i];
             } else if (argument == "--help") {
-                std::cout << "Usage: sre-intel [--width N] [--height N] [--output FILE]\n";
+                std::cout << "Usage: sre-intel [--memory-report] [--width N] [--height N] [--output FILE]\n";
                 return 0;
             } else {
                 std::cerr << "Unknown or incomplete argument: " << argument << '\n';
@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
             std::cout << "SRE framebuffer allocation ceiling: "
                       << (static_cast<double>(framebuffer_budget) /
                           (1024.0 * 1024.0))
-                      << " MiB (soft system-RAM plan)\\n";
+                      << " MiB (soft system-RAM plan)\n";
         } else {
             std::cerr << "Memory advisory unavailable: " << memory_error
                       << "; using the framebuffer's normal size checks.\n";
