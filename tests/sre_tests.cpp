@@ -1,7 +1,11 @@
 #include "sre/framebuffer.hpp"
+#include "sre/geometry.hpp"
+#include "sre/mesh.hpp"
 #include "sre/translation.hpp"
 
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
