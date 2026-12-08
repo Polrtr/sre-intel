@@ -1,37 +1,47 @@
-# SRE-INTEL
+# SRE-INTEL + LARP-AMD integration
 
-**SRE-INTEL** is an experimental C++17 project for CPU-side rendering, memory measurement, and a small graphics-command translation pipeline. Its goal is to test carefully bounded rendering workloads on modest computers—not to claim that a CPU can replace a modern GPU for a complete AAA game.
+SRE-INTEL is the experimental CPU-side rendering and graphics research component. LARP-AMD is the separate Xbox Series compatibility runtime and launcher distribution. This repository connects them as two cooperating components; it does not pretend that the CPU renderer replaces LARP's Direct3D 12 backend.
 
-## Current stage — 0.2.0
+## Components
 
-- [x] C++17 core library separated from the demo executable
-- [x] RGB framebuffer with checked dimensions
-- [x] CPU triangle rasterizer with depth testing (Z-buffer)
-- [x] Explicit framebuffer memory accounting
-- [x] API-neutral command representation (IR)
-- [x] Translation of the supported common subset: clear color and triangle draw
-- [x] Software command executor
-- [x] Automated tests with CTest
-- [x] GitHub Actions build/test workflow
-- [ ] Real Direct3D 12 command adapter
-- [ ] Real Vulkan command adapter
-- [ ] Clipping, indexed meshes, and perspective-correct interpolation
-- [ ] Reproducible CPU benchmarks and allocation limits
+- **LARP-AMD** (`third_party/larp-amd`): pinned upstream fork, licensed GPL-3.0-or-later. It provides the Xbox-to-Windows compatibility runtime and its release launcher workflow.
+- **SRE-INTEL** (`sre_core`): C++17 CPU renderer, RGB/depth framebuffer, normalized command pipeline, homogeneous clipping helpers, and bounded OBJ mesh loading.
+- **Integration boundary**: build orchestration and a documented profile/diagnostic contract. LARP remains responsible for actual title startup and D3D12 execution; SRE is an experimental sidecar and is not wired into LARP's live GPU command stream.
 
-## Two separate responsibilities
+## Repository status
 
-1. **SRE-INTEL:** graphics-command normalization/translation, CPU rendering, depth handling, and measurable memory use.
-2. **Launcher and game startup:** kept outside this repository as a separate task handled by OpenCode. SRE-INTEL does not launch a game, locate game executables, modify game files, or bypass platform protections.
+- [x] CPU framebuffer with depth buffer and memory accounting
+- [x] Normalized command IR and software executor
+- [x] Homogeneous clip-space clipping helper
+- [x] Bounded Wavefront OBJ position/face loader
+- [x] LARP-AMD pinned as a Git submodule
+- [x] Optional CMake target to build LARP-AMD with Cargo
+- [x] Native system RAM snapshot and conservative SRE allocation budget
+- [x] Framebuffer rejects allocations above the calculated SRE budget
+- [ ] Process working-set monitoring and full runtime allocation telemetry
+- [x] Windows DXGI/D3D12 hardware preflight (feature level, mesh-shader tier and memory snapshot)
+- [x] Temporary maximum-performance `settings.ini` handoff through the SRE launcher
+- [ ] Dynamic hardware-aware profile selection
+- [ ] Measured benchmark and memory telemetry bridge
+- [ ] Native D3D12 adapter (not yet implemented)
+- [ ] Vulkan adapter (not yet implemented)
 
-## Important translation boundary
+## Clone
 
-The current translation layer accepts already-normalized commands tagged with their source (`Internal`, `Direct3D12Adapter`, or `VulkanAdapter`) and maps the supported operations into SRE's internal render commands. The tags establish the future adapter boundary; **native Direct3D 12/Vulkan capture, driver interception, shader translation, and compatibility with any commercial game are not implemented**.
+```bash
+git clone --recurse-submodules https://github.com/Polrtr/sre-intel.git
+cd sre-intel
+```
 
-Unsupported operations are rejected with an explicit message rather than silently pretending to support them. This is intentional: the next adapters must prove each operation with isolated tests.
+If already cloned without submodules:
 
-## Build
+```bash
+git submodule update --init --recursive
+```
 
-Requirements: CMake 3.20+ and a C++17 compiler (MSVC, GCC, or Clang).
+## Build SRE-INTEL
+
+Requirements: CMake 3.20+ and a C++17 compiler.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -39,36 +49,58 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run the demo:
+## Build LARP-AMD
+
+Requirements are defined by the pinned LARP-AMD README/toolchain (Windows 10/11 x64, Rust toolchain, Visual Studio 2022 C++ build tools, Windows SDK and DXC).
 
 ```bash
-./build/sre-intel --width 640 --height 360 --output sre-intel-output.ppm
+cmake --build build --target larp-amd-runtime --config Release
 ```
 
-On Windows with a Visual Studio generator, the executable is normally under `build/Release/`.
+Or directly from its source directory:
 
-## Memory model
+```bash
+cd third_party/larp-amd
+cargo build --release -p larp
+```
 
-The framebuffer uses 3 bytes per pixel for RGB color and 4 bytes per pixel for depth: approximately **7 bytes per pixel**, excluding vector/object overhead and the executable. At 640×360 this is about 1.54 MiB. The program reports the exact storage used by these two buffers.
+The official release package may include launcher assets not generated by this CMake target; follow the upstream release instructions for packaging and launching. Do not mix files from different release versions.
 
-## Project layout
+## Important hardware reality
 
-- `include/sre/framebuffer.hpp` — framebuffer, vertex, depth and memory API
-- `src/framebuffer.cpp` — CPU rasterizer, depth buffer, PPM output
-- `include/sre/translation.hpp` — normalized source commands and internal render IR
-- `src/translation.cpp` — command translator and software executor
-- `src/main.cpp` — small translated-command rendering demo
-- `tests/sre_tests.cpp` — deterministic correctness tests
-- `docs/ARCHITECTURE.md` — current pipeline and boundaries
+LARP-AMD uses a real D3D12-capable GPU path; SRE's CPU rasterizer is not a drop-in replacement for the Xbox GPU pipeline. Integrated graphics support depends on the exact GPU feature level and driver. The upstream project documents a substantial memory requirement and mesh-shader-capable GPU requirements. A computer with 8 GB system RAM and Intel integrated graphics may fail capability checks or run out of memory; no software switch can manufacture dedicated VRAM or missing GPU features.
 
-## Development rules
+## SRE-INTEL memory advisor
 
-- Implement and test one graphics feature at a time.
-- Keep API adapters separate from the software backend.
-- Reject unsupported commands explicitly.
-- Measure memory and performance instead of inventing FPS claims.
-- Keep the launcher separate from the renderer.
+SRE-INTEL now has its own system RAM snapshot and conservative soft budget calculation. Run `build\Release\sre-intel.exe --memory-report` to see installed RAM, currently available RAM and the recommended ceiling for allocations owned by SRE-INTEL. The default policy keeps the larger of 1 GiB or 25% of installed RAM aside.
 
-## License
+This is native SRE-INTEL code, not copied from LARP-AMD. It does not free RAM, kill processes or cap LARP-AMD / the game yet. See [docs/MEMORY_BUDGET.md](docs/MEMORY_BUDGET.md).
 
-No license has been selected yet. Until one is added, all rights are reserved by the copyright holder.
+## Launcher de SRE-INTEL
+
+El wrapper de Windows está en launcher/SRE-INTEL.cmd. Compila primero el proyecto con CMake y después ejecuta el CMD desde el Explorador o desde una consola. Antes de iniciar LARP, el launcher ejecuta sre-hardware-check.exe si está disponible: enumera los adaptadores DXGI, consulta D3D12 y el nivel de mesh shaders, e informa RAM y memoria comprometible. El informe es orientativo y nunca bloquea el intento. Introduce la ruta de game_scarlett_master.exe (o la carpeta que lo contiene), elige uno de los siete idiomas originales de LARP-AMD o detección automática y decide si activar **Optimización máxima**.
+
+El perfil máximo aplica temporalmente profiles/max-performance.ini: 720p, FSR Ultra Performance si está disponible, texturas dos niveles más bajas, 30 FPS, frame generation y motion blur desactivados, efectos configurados al mínimo y menor concurrencia de DirectStorage. También omite la intro y vídeos Bink de una sola reproducción. LARP-AMD se ejecuta con el perfil Series S.
+
+El launcher hace una copia de settings.ini y restaura la configuración al terminar; los cambios F10 de esa sesión también son temporales. No elimina ni modifica archivos del juego. Si se cierra a la fuerza, el siguiente arranque (normal o máximo) recupera automáticamente el backup .sre-backup. Las opciones de la página Untested de LARP-AMD son experimentales: el upstream no garantiza su efecto en el host. Consulta docs/MAX_PERFORMANCE_PROFILE.md.
+
+El catálogo upstream no contiene español; se han copiado íntegramente sus siete idiomas en translations/larp-amd/. El runtime utiliza las mismas traducciones desde el submódulo third_party/larp-amd.
+
+Para automatizar el launcher (por ejemplo, desde otro wrapper o un test) se pueden definir antes de iniciarlo:
+
+| Variable | Uso |
+|---|---|
+| `SRE_GAME_INPUT` | Ruta absoluta de `game_scarlett_master.exe` o de su carpeta. Si falta, el launcher pregunta la ruta. |
+| `SRE_LANG_TAG` | Etiqueta de idioma de LARP (`en`, `de`, `fr`, `pl`, `tr`, `zh-CN`, `zh-TW`, `auto`). Si falta, muestra el selector. |
+| `SRE_MAX_OPT` | `S` activa Optimización máxima; cualquier otro valor elige el inicio normal. Si falta, pregunta. |
+| `SRE_TITLE_ID` | Sobrescribe el ID de título detectado en `MicrosoftGame.config`; opcional, útil para pruebas o instalaciones con manifiesto personalizado. |
+
+En Windows, CMake también compila `sre-hardware-check.exe`, que consulta las capacidades reales del adaptador mediante DXGI/D3D12. No altera el controlador, la memoria ni el archivo de paginación. LARP-AMD indica que necesita mesh shaders y que algunas asignaciones pueden requerir alrededor de 11 GB; el diagnóstico puede avisar de incompatibilidades, pero no puede fabricar esas funciones de hardware. Consulta [docs/HARDWARE_CHECK.md](docs/HARDWARE_CHECK.md).
+
+El test `sre-launcher-smoke` compila un runtime simulado y prueba cuatro casos de Windows: perfil máximo y restauración byte a byte; archivo de ajustes temporal si no existía; recuperación de un respaldo tras cierre forzado; y restauración aunque el runtime devuelva error. No intenta iniciar un juego real.
+
+
+
+## License and attribution
+
+The LARP-AMD submodule is distributed under GPL-3.0-or-later and retains its upstream notices and history. SRE-INTEL's own license must be selected and documented separately before redistribution of the combined package. See [docs/LARP_AMD_INTEGRATION.md](docs/LARP_AMD_INTEGRATION.md).

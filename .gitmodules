@@ -1,0 +1,3 @@
+[submodule "third_party/larp-amd"]
+	path = third_party/larp-amd
+	url = https://github.com/iceboerg00/larp-amd.git

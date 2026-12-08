@@ -9,7 +9,8 @@
 namespace sre {
 namespace {
 
-std::size_t checked_pixel_count(int width, int height) {
+std::size_t checked_pixel_count(int width, int height,
+                                std::size_t memory_limit_bytes) {
     if (width <= 0 || height <= 0) {
         throw std::invalid_argument("Framebuffer dimensions must be positive");
     }
@@ -20,7 +21,18 @@ std::size_t checked_pixel_count(int width, int height) {
         throw std::length_error("Framebuffer dimensions overflow addressable memory");
     }
 
-    return w * h;
+    const std::size_t pixel_count = w * h;
+    constexpr std::size_t bytes_per_pixel = sizeof(Color) + sizeof(float);
+    if (pixel_count >
+        std::numeric_limits<std::size_t>::max() / bytes_per_pixel) {
+        throw std::length_error("Framebuffer byte size overflows addressable memory");
+    }
+    const std::size_t required_bytes = pixel_count * bytes_per_pixel;
+    if (required_bytes > memory_limit_bytes) {
+        throw std::length_error(
+            "Framebuffer allocation exceeds the supplied SRE-INTEL memory budget");
+    }
+    return pixel_count;
 }
 
 double edge_function(const Vertex& a,
@@ -40,11 +52,12 @@ bool finite_vertex(const Vertex& vertex) noexcept {
 
 } // namespace
 
-Framebuffer::Framebuffer(int width, int height)
+Framebuffer::Framebuffer(int width, int height,
+                         std::size_t memory_limit_bytes)
     : width_(width),
       height_(height),
-      pixels_(checked_pixel_count(width, height)),
-      depth_buffer_(checked_pixel_count(width, height),
+      pixels_(checked_pixel_count(width, height, memory_limit_bytes)),
+      depth_buffer_(pixels_.size(),
                     std::numeric_limits<float>::infinity()) {}
 
 std::size_t Framebuffer::index_of(int x, int y) const noexcept {
