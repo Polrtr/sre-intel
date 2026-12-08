@@ -74,7 +74,7 @@ try {
 
         $startInfo = New-Object System.Diagnostics.ProcessStartInfo
         $startInfo.FileName = $env:ComSpec
-        $startInfo.Arguments = '/d /c call "' + $launcherPath + '" < "' + $inputPath + '"'
+        $startInfo.Arguments = '/d /c ""' + $launcherPath + '" < "' + $inputPath + '""'
         $startInfo.WorkingDirectory = $projectRoot
         $startInfo.UseShellExecute = $false
         $startInfo.RedirectStandardOutput = $true
