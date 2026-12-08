@@ -1,10 +1,12 @@
 #include "sre/framebuffer.hpp"
 #include "sre/geometry.hpp"
 #include "sre/mesh.hpp"
+#include "sre/memory.hpp"
 #include "sre/translation.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -97,6 +99,48 @@ void test_translation_and_execution() {
            "unsupported result names the operation");
 }
 
+
+void test_memory_budget() {
+    constexpr std::uint64_t gib = 1024ull * 1024ull * 1024ull;
+    const sre::SystemMemorySnapshot snapshot{
+        8ull * gib, 4ull * gib, 50u
+    };
+    const auto budget = sre::calculate_memory_budget(snapshot);
+    expect(budget.available_bytes == 4ull * gib,
+           "memory budget uses currently available physical RAM");
+    expect(budget.safety_reserve_bytes == 2ull * gib,
+           "memory budget keeps the larger of 1 GiB and 25 percent reserve");
+    expect(budget.suggested_budget_bytes == 2ull * gib,
+           "memory budget leaves the safety reserve untouched");
+
+    const sre::SystemMemorySnapshot low_memory{
+        8ull * gib, 1ull * gib, 87u
+    };
+    const auto exhausted = sre::calculate_memory_budget(low_memory);
+    expect(exhausted.suggested_budget_bytes == 0u,
+           "memory budget becomes zero when available RAM is below reserve");
+
+    const sre::SystemMemorySnapshot reported_too_high{
+        8ull * gib, 10ull * gib, 0u
+    };
+    const auto clamped = sre::calculate_memory_budget(reported_too_high);
+    expect(clamped.available_bytes == 8ull * gib,
+           "available RAM is clamped to installed RAM");
+
+    const sre::SystemMemorySnapshot no_memory{};
+    const auto invalid = sre::calculate_memory_budget(no_memory);
+    expect(invalid.available_bytes == 0u &&
+               invalid.suggested_budget_bytes == 0u,
+           "invalid memory snapshot never produces an allocation budget");
+
+    const auto bounded_percent =
+        sre::calculate_memory_budget(snapshot, 0u, 100u);
+    expect(bounded_percent.safety_reserve_bytes == 7ull * gib,
+           "caller reserve percentage is clamped to 90 percent");
+    expect(bounded_percent.suggested_budget_bytes == 0u,
+           "large safety reserve prevents a suggested allocation budget");
+}
+
 void test_non_finite_vertices() {
     sre::CommandTranslator translator;
     sre::RenderCommand output;
@@ -117,6 +161,7 @@ int main() {
     test_triangle_and_depth();
     test_translation_and_execution();
     test_non_finite_vertices();
+    test_memory_budget();
 
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
