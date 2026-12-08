@@ -106,7 +106,8 @@ set /p "MAX_CHOICE=S/N: "
 
 rem Resolve the title ID after reading all interactive input, so manifest parsing cannot consume it.
 set "TITLE_ID=00000000"
-if exist "%GAME_DIR%MicrosoftGame.config" call :read_title_id
+if defined SRE_TITLE_ID set "TITLE_ID=%SRE_TITLE_ID%"
+if not defined SRE_TITLE_ID if exist "%GAME_DIR%MicrosoftGame.config" call :read_title_id
 if defined SRE_DATA_ROOT set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
 if defined SRE_DATA_ROOT set "SETTINGS_FILE=%SRE_TITLE_DATA%\settings.ini"
 if defined SRE_DATA_ROOT set "BACKUP_FILE=%SETTINGS_FILE%.sre-backup"
