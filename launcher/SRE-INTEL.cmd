@@ -30,15 +30,16 @@ echo.
 set /p "GAME_INPUT=Ruta: "
 set "GAME_INPUT=%GAME_INPUT:"=%"
 
-if exist "%GAME_INPUT%\game_scarlett_master.exe" (
-    set "GAME_EXE=%GAME_INPUT%\game_scarlett_master.exe"
-    set "GAME_DIR=%GAME_INPUT%\"
-) else (
-    for %%I in ("%GAME_INPUT%") do (
-        set "GAME_EXE=%%~fI"
-        set "GAME_DIR=%%~dpI"
-    )
-)
+if exist "%GAME_INPUT%\game_scarlett_master.exe" goto input_is_folder
+for %%I in ("%GAME_INPUT%") do set "GAME_EXE=%%~fI"
+for %%I in ("%GAME_INPUT%") do set "GAME_DIR=%%~dpI"
+goto input_parsed
+
+:input_is_folder
+set "GAME_EXE=%GAME_INPUT%\game_scarlett_master.exe"
+set "GAME_DIR=%GAME_INPUT%\"
+
+:input_parsed
 
 if not exist "%GAME_EXE%" (
     echo.
@@ -112,9 +113,10 @@ echo ¿Quieres activar OPTIMIZACION MAXIMA?
 echo Reduce resolucion, texturas, sombras, reflejos, efectos y distancia de detalle.
 echo No borra archivos ni recursos del juego.
 echo.
-choice /c SN /n /m "S = Si, N = No: "
-if errorlevel 2 goto normal_launch
-if errorlevel 1 goto max_launch
+set "MAX_CHOICE="
+set /p "MAX_CHOICE=S/N: "
+if /i "%MAX_CHOICE%"=="S" goto max_launch
+goto normal_launch
 
 :normal_launch
 echo.
