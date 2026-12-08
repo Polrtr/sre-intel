@@ -29,7 +29,7 @@ LARP-AMD divide su menú F10 en opciones cuyo efecto fue leído en el código de
 
 ## Protección de la configuración
 
-Antes de aplicar el perfil, el CMD hace una copia de settings.ini y lo reemplaza temporalmente. Cuando LARP-AMD termina, restaura el archivo original. Los datos de guardado no se tocan. Si se fuerza el cierre de la ventana durante una ejecución, el backup .sre-backup permanece y el siguiente arranque del launcher lo restaura antes de volver a aplicar el perfil.
+Antes de aplicar el perfil, el CMD hace una copia de settings.ini y lo reemplaza temporalmente. Cuando LARP-AMD termina, restaura el archivo original. Los datos de guardado no se tocan. Los cambios hechos desde F10 durante esa ejecución también son temporales y se descartan al restaurar el archivo original. Si se fuerza el cierre de la ventana, el backup .sre-backup permanece y el siguiente arranque del launcher lo restaura, incluso aunque después se elija el inicio normal.
 
 ## Memoria y rendimiento
 
