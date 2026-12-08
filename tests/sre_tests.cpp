@@ -135,7 +135,7 @@ void test_memory_budget() {
 
     const auto bounded_percent =
         sre::calculate_memory_budget(snapshot, 0u, 100u);
-    expect(bounded_percent.safety_reserve_bytes == 7ull * gib,
+    expect(bounded_percent.safety_reserve_bytes == (8ull * gib * 90ull) / 100ull,
            "caller reserve percentage is clamped to 90 percent");
     expect(bounded_percent.suggested_budget_bytes == 0u,
            "large safety reserve prevents a suggested allocation budget");
