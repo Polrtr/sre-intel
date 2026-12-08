@@ -38,3 +38,15 @@ Este perfil no sustituye al optimizador de RAM de SRE-INTEL: la medición de mem
 ## Fuente y compatibilidad
 
 Los nombres y valores proceden del LARP-AMD fijado en el submódulo de este repositorio. Antes de actualizar ese submódulo hay que revisar de nuevo sus opciones y el esquema de settings.ini.
+## Automatización y pruebas
+
+El wrapper acepta entradas opcionales para pruebas y automatización:
+
+- `SRE_GAME_INPUT`: ruta completa del EXE o carpeta del título.
+- `SRE_LANG_TAG`: idioma de LARP (`en`, `de`, `fr`, `pl`, `tr`, `zh-CN`, `zh-TW` o `auto`).
+- `SRE_MAX_OPT`: `S` para aplicar el perfil extremo; cualquier otro valor para el perfil normal.
+- `SRE_TITLE_ID`: ID que sustituye al leído desde `MicrosoftGame.config`.
+
+Cuando estas variables no están definidas, el launcher sigue mostrando sus preguntas interactivas.
+
+El test Windows `sre-launcher-smoke` utiliza un LARP simulado y valida cuatro situaciones: aplicación del perfil y restauración exacta del archivo original tras una modificación de prueba; eliminación del `settings.ini` temporal cuando no existía; recuperación de un backup abandonado tras cierre forzado; y restauración aunque el runtime termine con error. No lanza el juego real.
