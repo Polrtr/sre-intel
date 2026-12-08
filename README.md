@@ -20,7 +20,8 @@ SRE-INTEL is the experimental CPU-side rendering and graphics research component
 - [x] Framebuffer rejects allocations above the calculated SRE budget
 - [ ] Process working-set monitoring and full runtime allocation telemetry
 - [ ] Runtime hardware capability probe shared with launcher
-- [ ] Profile handoff using only documented LARP settings
+- [x] Temporary maximum-performance `settings.ini` handoff through the SRE launcher
+- [ ] Dynamic hardware-aware profile selection
 - [ ] Measured benchmark and memory telemetry bridge
 - [ ] Native D3D12 adapter (not yet implemented)
 - [ ] Vulkan adapter (not yet implemented)
