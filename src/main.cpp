@@ -83,7 +83,29 @@ int main(int argc, char** argv) {
             return 0;
         }
 
-        sre::Framebuffer framebuffer(width, height);
+        std::size_t framebuffer_budget =
+            std::numeric_limits<std::size_t>::max();
+        sre::SystemMemorySnapshot current_memory{};
+        std::string memory_error;
+        if (sre::query_system_memory(current_memory, memory_error)) {
+            const auto memory_plan =
+                sre::calculate_memory_budget(current_memory);
+            const auto max_size =
+                static_cast<std::uint64_t>(
+                    std::numeric_limits<std::size_t>::max());
+            const auto planned = memory_plan.suggested_budget_bytes;
+            framebuffer_budget = static_cast<std::size_t>(
+                planned > max_size ? max_size : planned);
+            std::cout << "SRE framebuffer allocation ceiling: "
+                      << (static_cast<double>(framebuffer_budget) /
+                          (1024.0 * 1024.0))
+                      << " MiB (soft system-RAM plan)\\n";
+        } else {
+            std::cerr << "Memory advisory unavailable: " << memory_error
+                      << "; using the framebuffer's normal size checks.\\n";
+        }
+
+        sre::Framebuffer framebuffer(width, height, framebuffer_budget);
         sre::CommandTranslator translator;
         sre::SoftwareCommandExecutor executor(framebuffer);
         constexpr auto origin = sre::CommandOrigin::Internal;
