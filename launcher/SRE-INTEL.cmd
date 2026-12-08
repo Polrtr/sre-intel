@@ -50,6 +50,35 @@ if not exist "%GAME_EXE%" (
 )
 
 set "LARP_GAME_DIR=%GAME_DIR%"
+set "SRE_DATA_ROOT="
+if defined LARP_DATA_DIR (
+    set "SRE_DATA_ROOT=%LARP_DATA_DIR%"
+) else (
+    if defined LOCALAPPDATA set "SRE_DATA_ROOT=%LOCALAPPDATA%\larp\data"
+)
+set "TITLE_ID=00000000"
+set "TITLE_LINE="
+if exist "%GAME_DIR%MicrosoftGame.config" call :read_title_id
+
+rem Recover any settings backup left by a forced close, even before a normal launch.
+if defined SRE_DATA_ROOT (
+    set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
+    set "SETTINGS_FILE=%SRE_TITLE_DATA%\settings.ini"
+    set "BACKUP_FILE=%SETTINGS_FILE%.sre-backup"
+    if exist "%BACKUP_FILE%" (
+        if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
+        move /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
+        if errorlevel 1 (
+            echo [ERROR] No se pudo recuperar el settings.ini original.
+            echo El backup sigue en: "%BACKUP_FILE%"
+            pause
+            popd
+            exit /b 7
+        )
+        echo [SRE-INTEL] Se ha recuperado una configuracion anterior.
+    )
+)
+
 
 echo.
 echo Idioma del launcher / menu:
@@ -101,22 +130,12 @@ set "LARP_DSTORAGE_STAGING_MB=16"
 set "LARP_SKIP_INTRO=1"
 set "LARP_SKIP_BINK=1"
 
-if defined LARP_DATA_DIR (
-    set "SRE_DATA_ROOT=%LARP_DATA_DIR%"
-) else (
-    set "SRE_DATA_ROOT=%LOCALAPPDATA%\larp\data"
-)
-
 if not defined SRE_DATA_ROOT (
     echo [ERROR] No puedo localizar la carpeta de datos de LARP-AMD.
     pause
     popd
     exit /b 3
 )
-
-set "TITLE_ID=00000000"
-set "TITLE_LINE="
-if exist "%GAME_DIR%MicrosoftGame.config" call :read_title_id
 
 set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
 set "SETTINGS_FILE=%SRE_TITLE_DATA%\settings.ini"
@@ -129,12 +148,6 @@ if errorlevel 1 (
     pause
     popd
     exit /b 4
-)
-
-rem Recover a backup left by a previous forced close before applying another profile.
-if exist "%BACKUP_FILE%" (
-    if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
-    move /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
 )
 
 if exist "%SETTINGS_FILE%" (
@@ -164,6 +177,7 @@ echo   - Limite de 30 FPS y frame generation desactivada
 echo   - Sombras, reflejos y efectos configurados al minimo
 echo   - Menos trabajadores simultaneos de DirectStorage
 echo   - Intro y videos de una sola reproduccion omitidos
+echo   - Los cambios F10 durante esta sesion no se guardaran
 echo.
 echo [SRE-INTEL] Iniciando LARP-AMD...
 "%LARP_EXE%" --lang "%LANG_TAG%" run "%GAME_EXE%" --execute --console series-s
