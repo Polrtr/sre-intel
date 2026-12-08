@@ -86,6 +86,19 @@ El launcher hace una copia de settings.ini y restaura la configuración al termi
 
 El catálogo upstream no contiene español; se han copiado íntegramente sus siete idiomas en translations/larp-amd/. El runtime utiliza las mismas traducciones desde el submódulo third_party/larp-amd.
 
+Para automatizar el launcher (por ejemplo, desde otro wrapper o un test) se pueden definir antes de iniciarlo:
+
+| Variable | Uso |
+|---|---|
+| `SRE_GAME_INPUT` | Ruta absoluta de `game_scarlett_master.exe` o de su carpeta. Si falta, el launcher pregunta la ruta. |
+| `SRE_LANG_TAG` | Etiqueta de idioma de LARP (`en`, `de`, `fr`, `pl`, `tr`, `zh-CN`, `zh-TW`, `auto`). Si falta, muestra el selector. |
+| `SRE_MAX_OPT` | `S` activa Optimización máxima; cualquier otro valor elige el inicio normal. Si falta, pregunta. |
+| `SRE_TITLE_ID` | Sobrescribe el ID de título detectado en `MicrosoftGame.config`; opcional, útil para pruebas o instalaciones con manifiesto personalizado. |
+
+El test `sre-launcher-smoke` compila un runtime simulado y prueba cuatro casos de Windows: perfil máximo y restauración byte a byte; archivo de ajustes temporal si no existía; recuperación de un respaldo tras cierre forzado; y restauración aunque el runtime devuelva error. No intenta iniciar un juego real.
+
+
+
 ## License and attribution
 
 The LARP-AMD submodule is distributed under GPL-3.0-or-later and retains its upstream notices and history. SRE-INTEL's own license must be selected and documented separately before redistribution of the combined package. See [docs/LARP_AMD_INTEGRATION.md](docs/LARP_AMD_INTEGRATION.md).
