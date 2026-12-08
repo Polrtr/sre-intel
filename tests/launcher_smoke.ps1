@@ -161,7 +161,7 @@ try {
     # restoring the original settings file.
     $errorOriginal = "[picture]" + $crlf + "resolution = 1920x1080" + $crlf
     [System.IO.File]::WriteAllText($settingsPath, $errorOriginal, [System.Text.Encoding]::ASCII)
-    $log = Invoke-Launcher -GameInput $gameExe -Language "8" -Choice "S" -ExpectedExitCode 17
+    $log = Invoke-Launcher -GameInput $gameExe -Language "auto" -Choice "S" -ExpectedExitCode 17
     Assert-True ((Read-Text $settingsPath) -ceq $errorOriginal) "settings must be restored when LARP returns a non-zero exit code"
     Assert-True (-not (Test-Path $backupPath)) "backup must be removed after restoring from a failed launch"
 
