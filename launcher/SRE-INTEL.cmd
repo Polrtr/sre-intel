@@ -55,10 +55,8 @@ if exist "%USERPROFILE%\.cargo\bin" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 rem Cargar el entorno MSVC de Visual Studio si CMD no lo tiene activo.
 where cl >nul 2>nul
 if errorlevel 1 (
-    set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-    if exist "%VSWHERE%" (
-        for /f "usebackq tokens=*" %%V in (\`"%VSWHERE%" -latest -products * -property installationPath\`) do set "VSROOT=%%V"
-        if defined VSROOT if exist "%VSROOT%\Common7\Tools\VsDevCmd.bat" call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+    if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
+        for /f "tokens=*" %%V in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath') do if exist "%%V\Common7\Tools\VsDevCmd.bat" call "%%V\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
     )
 )
 where cl >nul 2>nul
@@ -72,10 +70,8 @@ if errorlevel 1 (
         popd
         exit /b 13
     )
-    set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-    if exist "%VSWHERE%" (
-        for /f "usebackq tokens=*" %%V in (\`"%VSWHERE%" -latest -products * -property installationPath\`) do set "VSROOT=%%V"
-        if defined VSROOT if exist "%VSROOT%\Common7\Tools\VsDevCmd.bat" call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+    if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
+        for /f "tokens=*" %%V in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath') do if exist "%%V\Common7\Tools\VsDevCmd.bat" call "%%V\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
     )
 )
 where cargo >nul 2>nul
