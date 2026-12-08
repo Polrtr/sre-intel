@@ -55,6 +55,7 @@ try {
         [string]$GameInput,
         [string]$Language,
         [string]$Choice,
+        [string]$TitleId = "1234ABCD",
         [int]$ExpectedExitCode = 0,
         [bool]$MutateSettings = $false
     ) {
@@ -78,6 +79,7 @@ try {
         $startInfo.EnvironmentVariables["SRE_GAME_INPUT"] = $GameInput
         $startInfo.EnvironmentVariables["SRE_LANG_TAG"] = $Language
         $startInfo.EnvironmentVariables["SRE_MAX_OPT"] = $Choice
+        $startInfo.EnvironmentVariables["SRE_TITLE_ID"] = $TitleId
         $startInfo.WorkingDirectory = $projectRoot
         $startInfo.UseShellExecute = $false
         $startInfo.RedirectStandardOutput = $true
@@ -140,7 +142,7 @@ try {
     $secondExe = Join-Path $secondGame "game_scarlett_master.exe"
     [System.IO.File]::WriteAllText($secondExe, "test executable placeholder")
     $env:SRE_TEST_SETTINGS_PATH = Join-Path (Join-Path $dataRoot $secondId) "settings.ini"
-    $log = Invoke-Launcher -GameInput $secondGame -Language "de" -Choice "S"
+    $log = Invoke-Launcher -GameInput $secondGame -Language "de" -Choice "S" -TitleId $secondId
     Assert-True ($log.Contains("upscaler_mode = ultra performance")) "folder-path launch must apply the maximum profile"
     Assert-True (-not (Test-Path $env:SRE_TEST_SETTINGS_PATH)) "temporary settings.ini must be removed when none existed before"
     Assert-True ($log.Contains("ARG1=--lang")) "launcher must pass the selected language to LARP"
