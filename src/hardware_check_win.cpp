@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 
 using Microsoft::WRL::ComPtr;
 

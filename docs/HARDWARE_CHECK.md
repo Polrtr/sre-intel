@@ -1,6 +1,6 @@
 # Diagnostico de hardware de Windows
 
-SRE-INTEL compila \`sre-hardware-check.exe\` en Windows. El launcher lo ejecuta antes de iniciar LARP-AMD, cuando el binario está presente.
+SRE-INTEL compila `sre-hardware-check.exe` en Windows. El launcher lo ejecuta antes de iniciar LARP-AMD, cuando el binario está presente.
 
 ## Qué consulta
 
@@ -8,7 +8,7 @@ SRE-INTEL compila \`sre-hardware-check.exe\` en Windows. El launcher lo ejecuta 
 - Límite y margen de memoria comprometible de Windows (RAM más archivo de paginación).
 - Adaptadores gráficos de hardware enumerados por DXGI.
 - Memoria dedicada y memoria compartida que informa cada adaptador. La memoria compartida procede de la RAM del sistema y no equivale a VRAM dedicada.
-- Creación de un dispositivo D3D12, feature level máximo consultable y \`D3D12_FEATURE_D3D12_OPTIONS7\` para el nivel de Mesh Shaders.
+- Creación de un dispositivo D3D12, feature level máximo consultable y `D3D12_FEATURE_D3D12_OPTIONS7` para el nivel de Mesh Shaders.
 
 ## Cómo interpretar el resultado
 
@@ -20,10 +20,10 @@ Si Mesh Shaders aparece como **NO**, el adaptador consultado no anuncia esa capa
 
 Desde la carpeta del repositorio, después de compilar en Windows:
 
-\`\`\`cmd
-build\\Release\\sre-hardware-check.exe
-\`\`\`
+```cmd
+build\Release\sre-hardware-check.exe
+```
 
-Con un generador CMake de configuración única, el ejecutable puede estar directamente en \`build\\sre-hardware-check.exe\`.
+Con un generador CMake de configuración única, el ejecutable puede estar directamente en `build\sre-hardware-check.exe`.
 
 Este programa es un diagnóstico, no un benchmark. No mide FPS, no cambia el driver, no asigna VRAM, no modifica el pagefile y no convierte el renderizado D3D12 de LARP en renderizado por CPU.
