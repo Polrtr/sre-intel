@@ -40,7 +40,7 @@ try {
     [System.IO.File]::WriteAllText($gameExe, "test executable placeholder")
     [System.IO.File]::WriteAllText(
         (Join-Path $gameRoot "MicrosoftGame.config"),
-        '<Game><TitleId>1234ABCD</TitleId></Game>'
+        ('<Game>' + $crlf + '  <TitleId>1234ABCD</TitleId>' + $crlf + '</Game>')
     )
 
     $env:LARP_DATA_DIR = $dataRoot
@@ -104,6 +104,10 @@ try {
     Assert-True ($log.Contains("ENV LARP_FRAME_RATE=30")) "maximum mode must force 30 FPS"
     Assert-True ($log.Contains("ENV LARP_TEXTURE_DETAIL=2")) "maximum mode must force two texture levels down"
     Assert-True ($log.Contains("ENV LARP_FRAME_GENERATION=0")) "maximum mode must disable frame generation"
+    Assert-True ($log.Contains("ENV LARP_DSTORAGE_WORKERS=2")) "maximum mode must limit DirectStorage workers"
+    Assert-True ($log.Contains("ENV LARP_DSTORAGE_FILE_READS=2")) "maximum mode must limit concurrent DirectStorage reads"
+    Assert-True ($log.Contains("ENV LARP_SKIP_INTRO=1")) "maximum mode must skip the intro movie"
+    Assert-True ($log.Contains("ENV LARP_SKIP_BINK=1")) "maximum mode must skip one-shot Bink movies"
     Assert-True ($log.Contains("upscaler_mode = ultra performance")) "settings file must contain the maximum profile"
     Assert-True ($log.Contains("directional_shadow_quality = low")) "settings file must lower shadow quality"
     Assert-True ((Read-Text $settingsPath) -ceq $original) "original settings.ini must be restored byte-for-byte"
@@ -116,7 +120,7 @@ try {
     New-Item -ItemType Directory -Force -Path $secondGame, (Join-Path $dataRoot $secondId) | Out-Null
     [System.IO.File]::WriteAllText(
         (Join-Path $secondGame "MicrosoftGame.config"),
-        "<Game><TitleId>$secondId</TitleId></Game>"
+        ("<Game>" + $crlf + "  <TitleId>$secondId</TitleId>" + $crlf + "</Game>")
     )
     $secondExe = Join-Path $secondGame "game_scarlett_master.exe"
     [System.IO.File]::WriteAllText($secondExe, "test executable placeholder")
