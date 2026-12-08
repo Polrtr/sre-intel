@@ -61,22 +61,14 @@ set "TITLE_LINE="
 if exist "%GAME_DIR%MicrosoftGame.config" call :read_title_id
 
 rem Recover any settings backup left by a forced close, even before a normal launch.
-if defined SRE_DATA_ROOT (
-    set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
-    set "SETTINGS_FILE=%SRE_TITLE_DATA%\settings.ini"
-    set "BACKUP_FILE=%SETTINGS_FILE%.sre-backup"
-    if exist "%BACKUP_FILE%" (
-        if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
-        move /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
-        if errorlevel 1 (
-            echo [ERROR] No se pudo recuperar el settings.ini original.
-            echo El backup sigue en: "%BACKUP_FILE%"
-            pause
-            popd
-            exit /b 7
-        )
-        echo [SRE-INTEL] Se ha recuperado una configuracion anterior.
-    )
+if defined SRE_DATA_ROOT set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
+if defined SRE_DATA_ROOT set "SETTINGS_FILE=%SRE_TITLE_DATA%\settings.ini"
+if defined SRE_DATA_ROOT set "BACKUP_FILE=%SETTINGS_FILE%.sre-backup"
+if defined BACKUP_FILE call :recover_backup
+if errorlevel 1 (
+    pause
+    popd
+    exit /b 7
 )
 
 
@@ -164,7 +156,19 @@ if exist "%SETTINGS_FILE%" (
 copy /y "%SRE_ROOT%\profiles\max-performance.ini" "%SETTINGS_FILE%" >nul
 if errorlevel 1 (
     echo [ERROR] No se pudo aplicar el perfil. Restaurando configuracion...
-    call :restore_settings
+    call :recover_backup
+if exist "%BACKUP_FILE%" (
+    if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
+    move /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
+    if errorlevel 1 (
+        echo [ERROR] No se pudo recuperar el settings.ini original.
+        echo El backup sigue en: "%BACKUP_FILE%"
+        exit /b 1
+    )
+    echo [SRE-INTEL] Se ha recuperado una configuracion anterior.
+)
+exit /b 0
+:restore_settings
     pause
     popd
     exit /b 6
@@ -188,11 +192,9 @@ goto finish
 
 :read_title_id
 for /f "delims=" %%A in ('findstr /i /c:"<TitleId>" "%GAME_DIR%MicrosoftGame.config"') do set "TITLE_LINE=%%A"
-if defined TITLE_LINE (
-    set "TITLE_ID=%TITLE_LINE:*<TitleId>=%"
-    set "TITLE_ID=%TITLE_ID:</TitleId>=%"
-    set "TITLE_ID=%TITLE_ID: =%"
-)
+if defined TITLE_LINE set "TITLE_ID=%TITLE_LINE:*<TitleId>=%"
+if defined TITLE_LINE set "TITLE_ID=%TITLE_ID:</TitleId>=%"
+if defined TITLE_LINE set "TITLE_ID=%TITLE_ID: =%"
 exit /b 0
 
 :restore_settings
