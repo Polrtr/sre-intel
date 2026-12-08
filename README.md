@@ -1,37 +1,43 @@
-# SRE-INTEL
+# SRE-INTEL + LARP-AMD integration
 
-**SRE-INTEL** is an experimental C++17 project for CPU-side rendering, memory measurement, and a small graphics-command translation pipeline. Its goal is to test carefully bounded rendering workloads on modest computers—not to claim that a CPU can replace a modern GPU for a complete AAA game.
+SRE-INTEL is the experimental CPU-side rendering and graphics research component. LARP-AMD is the separate Xbox Series compatibility runtime and launcher distribution. This repository connects them as two cooperating components; it does not pretend that the CPU renderer replaces LARP's Direct3D 12 backend.
 
-## Current stage — 0.2.0
+## Components
 
-- [x] C++17 core library separated from the demo executable
-- [x] RGB framebuffer with checked dimensions
-- [x] CPU triangle rasterizer with depth testing (Z-buffer)
-- [x] Explicit framebuffer memory accounting
-- [x] API-neutral command representation (IR)
-- [x] Translation of the supported common subset: clear color and triangle draw
-- [x] Software command executor
-- [x] Automated tests with CTest
-- [x] GitHub Actions build/test workflow
-- [ ] Real Direct3D 12 command adapter
-- [ ] Real Vulkan command adapter
-- [ ] Clipping, indexed meshes, and perspective-correct interpolation
-- [ ] Reproducible CPU benchmarks and allocation limits
+- **LARP-AMD** (`third_party/larp-amd`): pinned upstream fork, licensed GPL-3.0-or-later. It provides the Xbox-to-Windows compatibility runtime and its release launcher workflow.
+- **SRE-INTEL** (`sre_core`): C++17 CPU renderer, RGB/depth framebuffer, normalized command pipeline, homogeneous clipping helpers, and bounded OBJ mesh loading.
+- **Integration boundary**: build orchestration and a documented profile/diagnostic contract. LARP remains responsible for actual title startup and D3D12 execution; SRE is an experimental sidecar and is not wired into LARP's live GPU command stream.
 
-## Two separate responsibilities
+## Repository status
 
-1. **SRE-INTEL:** graphics-command normalization/translation, CPU rendering, depth handling, and measurable memory use.
-2. **Launcher and game startup:** kept outside this repository as a separate task handled by OpenCode. SRE-INTEL does not launch a game, locate game executables, modify game files, or bypass platform protections.
+- [x] CPU framebuffer with depth buffer and memory accounting
+- [x] Normalized command IR and software executor
+- [x] Homogeneous clip-space clipping helper
+- [x] Bounded Wavefront OBJ position/face loader
+- [x] LARP-AMD pinned as a Git submodule
+- [x] Optional CMake target to build LARP-AMD with Cargo
+- [ ] Runtime hardware capability probe shared with launcher
+- [ ] Profile handoff using only documented LARP settings
+- [ ] Measured benchmark and memory telemetry bridge
+- [ ] Native D3D12 adapter (not yet implemented)
+- [ ] Vulkan adapter (not yet implemented)
 
-## Important translation boundary
+## Clone
 
-The current translation layer accepts already-normalized commands tagged with their source (`Internal`, `Direct3D12Adapter`, or `VulkanAdapter`) and maps the supported operations into SRE's internal render commands. The tags establish the future adapter boundary; **native Direct3D 12/Vulkan capture, driver interception, shader translation, and compatibility with any commercial game are not implemented**.
+```bash
+git clone --recurse-submodules https://github.com/Polrtr/sre-intel.git
+cd sre-intel
+```
 
-Unsupported operations are rejected with an explicit message rather than silently pretending to support them. This is intentional: the next adapters must prove each operation with isolated tests.
+If already cloned without submodules:
 
-## Build
+```bash
+git submodule update --init --recursive
+```
 
-Requirements: CMake 3.20+ and a C++17 compiler (MSVC, GCC, or Clang).
+## Build SRE-INTEL
+
+Requirements: CMake 3.20+ and a C++17 compiler.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -39,36 +45,27 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run the demo:
+## Build LARP-AMD
+
+Requirements are defined by the pinned LARP-AMD README/toolchain (Windows 10/11 x64, Rust toolchain, Visual Studio 2022 C++ build tools, Windows SDK and DXC).
 
 ```bash
-./build/sre-intel --width 640 --height 360 --output sre-intel-output.ppm
+cmake --build build --target larp-amd-runtime --config Release
 ```
 
-On Windows with a Visual Studio generator, the executable is normally under `build/Release/`.
+Or directly from its source directory:
 
-## Memory model
+```bash
+cd third_party/larp-amd
+cargo build --release -p larp
+```
 
-The framebuffer uses 3 bytes per pixel for RGB color and 4 bytes per pixel for depth: approximately **7 bytes per pixel**, excluding vector/object overhead and the executable. At 640×360 this is about 1.54 MiB. The program reports the exact storage used by these two buffers.
+The official release package may include launcher assets not generated by this CMake target; follow the upstream release instructions for packaging and launching. Do not mix files from different release versions.
 
-## Project layout
+## Important hardware reality
 
-- `include/sre/framebuffer.hpp` — framebuffer, vertex, depth and memory API
-- `src/framebuffer.cpp` — CPU rasterizer, depth buffer, PPM output
-- `include/sre/translation.hpp` — normalized source commands and internal render IR
-- `src/translation.cpp` — command translator and software executor
-- `src/main.cpp` — small translated-command rendering demo
-- `tests/sre_tests.cpp` — deterministic correctness tests
-- `docs/ARCHITECTURE.md` — current pipeline and boundaries
+LARP-AMD uses a real D3D12-capable GPU path; SRE's CPU rasterizer is not a drop-in replacement for the Xbox GPU pipeline. Integrated graphics support depends on the exact GPU feature level and driver. The upstream project documents a substantial memory requirement and mesh-shader-capable GPU requirements. A computer with 8 GB system RAM and Intel integrated graphics may fail capability checks or run out of memory; no software switch can manufacture dedicated VRAM or missing GPU features.
 
-## Development rules
+## License and attribution
 
-- Implement and test one graphics feature at a time.
-- Keep API adapters separate from the software backend.
-- Reject unsupported commands explicitly.
-- Measure memory and performance instead of inventing FPS claims.
-- Keep the launcher separate from the renderer.
-
-## License
-
-No license has been selected yet. Until one is added, all rights are reserved by the copyright holder.
+The LARP-AMD submodule is distributed under GPL-3.0-or-later and retains its upstream notices and history. SRE-INTEL's own license must be selected and documented separately before redistribution of the combined package. See [docs/LARP_AMD_INTEGRATION.md](docs/LARP_AMD_INTEGRATION.md).
