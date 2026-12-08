@@ -9,6 +9,7 @@ add_library(sre_core
     src/translation.cpp
     src/geometry.cpp
     src/mesh.cpp
+    src/memory.cpp
 )
 add_library(sre::core ALIAS sre_core)
 target_include_directories(sre_core PUBLIC include)
