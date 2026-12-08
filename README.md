@@ -16,6 +16,9 @@ SRE-INTEL is the experimental CPU-side rendering and graphics research component
 - [x] Bounded Wavefront OBJ position/face loader
 - [x] LARP-AMD pinned as a Git submodule
 - [x] Optional CMake target to build LARP-AMD with Cargo
+- [x] Native system RAM snapshot and conservative SRE allocation budget
+- [x] Framebuffer rejects allocations above the calculated SRE budget
+- [ ] Process working-set monitoring and full runtime allocation telemetry
 - [ ] Runtime hardware capability probe shared with launcher
 - [ ] Profile handoff using only documented LARP settings
 - [ ] Measured benchmark and memory telemetry bridge
@@ -68,7 +71,7 @@ LARP-AMD uses a real D3D12-capable GPU path; SRE's CPU rasterizer is not a drop-
 
 ## SRE-INTEL memory advisor
 
-SRE-INTEL now has its own system RAM snapshot and conservative soft budget calculation. Run `build\\Release\\sre-intel.exe --memory-report` to see installed RAM, currently available RAM and the recommended ceiling for allocations owned by SRE-INTEL. The default policy keeps the larger of 1 GiB or 25% of installed RAM aside.
+SRE-INTEL now has its own system RAM snapshot and conservative soft budget calculation. Run `build\Release\sre-intel.exe --memory-report` to see installed RAM, currently available RAM and the recommended ceiling for allocations owned by SRE-INTEL. The default policy keeps the larger of 1 GiB or 25% of installed RAM aside.
 
 This is native SRE-INTEL code, not copied from LARP-AMD. It does not free RAM, kill processes or cap LARP-AMD / the game yet. See [docs/MEMORY_BUDGET.md](docs/MEMORY_BUDGET.md).
 
