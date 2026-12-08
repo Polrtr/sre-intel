@@ -49,6 +49,16 @@ if not exist "%GAME_EXE%" (
 )
 
 set "LARP_GAME_DIR=%GAME_DIR%"
+set "SRE_EXE=%SRE_ROOT%\build\Release\sre-intel.exe"
+if not exist "%SRE_EXE%" set "SRE_EXE=%SRE_ROOT%\build\sre-intel.exe"
+if exist "%SRE_EXE%" (
+    echo.
+    echo [SRE-INTEL] Estado de memoria del sistema:
+    "%SRE_EXE%" --memory-report
+    echo.
+) else (
+    echo [SRE-INTEL] El medidor de RAM no esta compilado todavia.
+)
 set "SRE_DATA_ROOT="
 set "SRE_TITLE_DATA="
 set "SETTINGS_FILE="
