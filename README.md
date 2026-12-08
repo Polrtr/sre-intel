@@ -72,7 +72,7 @@ El wrapper de Windows está en launcher/SRE-INTEL.cmd. Compila primero el runtim
 
 El perfil máximo aplica temporalmente profiles/max-performance.ini: 720p, FSR Ultra Performance si está disponible, texturas dos niveles más bajas, 30 FPS, frame generation y motion blur desactivados, efectos configurados al mínimo y menor concurrencia de DirectStorage. También omite la intro y vídeos Bink de una sola reproducción. LARP-AMD se ejecuta con el perfil Series S.
 
-El launcher hace una copia de settings.ini y restaura la configuración al terminar. No elimina ni modifica archivos del juego. Si se cierra a la fuerza, el siguiente arranque recupera automáticamente el backup .sre-backup. Las opciones de la página Untested de LARP-AMD son experimentales: el upstream no garantiza su efecto en el host. Consulta docs/MAX_PERFORMANCE_PROFILE.md.
+El launcher hace una copia de settings.ini y restaura la configuración al terminar; los cambios F10 de esa sesión también son temporales. No elimina ni modifica archivos del juego. Si se cierra a la fuerza, el siguiente arranque (normal o máximo) recupera automáticamente el backup .sre-backup. Las opciones de la página Untested de LARP-AMD son experimentales: el upstream no garantiza su efecto en el host. Consulta docs/MAX_PERFORMANCE_PROFILE.md.
 
 El catálogo upstream no contiene español; se han copiado íntegramente sus siete idiomas en translations/larp-amd/. El runtime utiliza las mismas traducciones desde el submódulo third_party/larp-amd.
 
