@@ -1,38 +1,87 @@
 #include "sre/framebuffer.hpp"
+#include "sre/translation.hpp"
 
+#include <exception>
 #include <iostream>
+#include <string>
 
-int main() {
+namespace {
+
+bool submit(sre::CommandTranslator& translator,
+            sre::SoftwareCommandExecutor& executor,
+            const sre::ApiCommand& command) {
+    sre::RenderCommand translated;
+    const sre::TranslationResult result =
+        translator.translate(command, translated);
+    if (!result.success) {
+        std::cerr << "Translation error: " << result.message << '\n';
+        return false;
+    }
+    return executor.execute(translated);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
     try {
-        constexpr int width = 640;
-        constexpr int height = 360;
+        int width = 640;
+        int height = 360;
+        std::string output = "sre-intel-output.ppm";
+
+        for (int i = 1; i < argc; ++i) {
+            const std::string argument = argv[i];
+            if (argument == "--width" && i + 1 < argc) {
+                width = std::stoi(argv[++i]);
+            } else if (argument == "--height" && i + 1 < argc) {
+                height = std::stoi(argv[++i]);
+            } else if (argument == "--output" && i + 1 < argc) {
+                output = argv[++i];
+            } else if (argument == "--help") {
+                std::cout << "Usage: sre-intel [--width N] [--height N] [--output FILE]\n";
+                return 0;
+            } else {
+                std::cerr << "Unknown or incomplete argument: " << argument << '\n';
+                return 2;
+            }
+        }
 
         sre::Framebuffer framebuffer(width, height);
-        framebuffer.clear({18, 22, 32});
+        sre::CommandTranslator translator;
+        sre::SoftwareCommandExecutor executor(framebuffer);
+        constexpr auto origin = sre::CommandOrigin::Internal;
 
-        // A simple scene made from CPU-rasterized triangles.
-        framebuffer.fill_triangle(
-            {width * 0.50f, height * 0.12f},
-            {width * 0.18f, height * 0.82f},
-            {width * 0.82f, height * 0.82f},
-            {60, 170, 230}
-        );
-
-        framebuffer.fill_triangle(
-            {width * 0.50f, height * 0.30f},
-            {width * 0.38f, height * 0.58f},
-            {width * 0.62f, height * 0.58f},
-            {245, 190, 70}
-        );
-
-        const char* output = "sre-intel-output.ppm";
-        if (!framebuffer.write_ppm(output)) {
-            std::cerr << "Error: could not write " << output << '\n';
+        if (!submit(translator, executor,
+                    {origin, sre::ClearColor{{18, 22, 32}}})) {
             return 1;
         }
 
-        std::cout << "SRE-INTEL CPU renderer initialized\n"
-                  << "Resolution: " << width << "x" << height << '\n'
+        // Back triangle first, then a smaller foreground triangle. The depth
+        // buffer keeps the nearer surface visible regardless of draw order.
+        if (!submit(translator, executor,
+                    {origin, sre::DrawTriangle{
+                        {width * 0.50f, height * 0.10f, 0.80f},
+                        {width * 0.12f, height * 0.88f, 0.80f},
+                        {width * 0.88f, height * 0.88f, 0.80f},
+                        {55, 145, 210}}}) ||
+            !submit(translator, executor,
+                    {origin, sre::DrawTriangle{
+                        {width * 0.50f, height * 0.28f, 0.20f},
+                        {width * 0.34f, height * 0.62f, 0.20f},
+                        {width * 0.66f, height * 0.62f, 0.20f},
+                        {245, 180, 65}}})) {
+            return 1;
+        }
+
+        if (!framebuffer.write_ppm(output)) {
+            std::cerr << "Error: could not write output file: " << output << '\n';
+            return 1;
+        }
+
+        const double memory_kib =
+            static_cast<double>(framebuffer.memory_usage_bytes()) / 1024.0;
+        std::cout << "SRE-INTEL software backend ready\n"
+                  << "Resolution: " << width << 'x' << height << '\n'
+                  << "Framebuffer + depth buffer: " << memory_kib << " KiB\n"
                   << "Output: " << output << '\n';
         return 0;
     } catch (const std::exception& error) {
