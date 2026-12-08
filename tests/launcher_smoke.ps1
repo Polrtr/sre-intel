@@ -72,9 +72,26 @@ try {
             Remove-Item -Force $logPath
         }
 
-        $command = 'call "{0}" < "{1}"' -f $launcherPath, $inputPath
-        $output = & $env:ComSpec /d /c $command 2>&1 | Out-String
-        $exitCode = $LASTEXITCODE
+        $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $startInfo.FileName = $env:ComSpec
+        $startInfo.Arguments = '/d /c call "' + $launcherPath + '"'
+        $startInfo.WorkingDirectory = $projectRoot
+        $startInfo.UseShellExecute = $false
+        $startInfo.RedirectStandardInput = $true
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.RedirectStandardError = $true
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo = $startInfo
+        [void]$process.Start()
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $process.StandardInput.WriteLine($GameInput)
+        $process.StandardInput.WriteLine($Language)
+        $process.StandardInput.WriteLine($Choice)
+        $process.StandardInput.Close()
+        $process.WaitForExit()
+        $output = $stdoutTask.Result + $stderrTask.Result
+        $exitCode = $process.ExitCode
         [System.IO.File]::WriteAllText($outputPath, $output)
         Assert-True ($exitCode -eq $ExpectedExitCode) "launcher exit code expected $ExpectedExitCode but was $exitCode. Output: $output"
         Assert-True (Test-Path $logPath) "the runtime stub was not invoked. Output: $output"
