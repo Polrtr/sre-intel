@@ -212,11 +212,8 @@ call :restore_settings
 goto finish
 
 :read_title_id
-rem Read the manifest directly; do not spawn a nested CMD/findstr that can consume launcher input.
-for /f "usebackq tokens=1,2,3 delims=<>" %%A in ("%GAME_DIR%MicrosoftGame.config") do (
-    if /i "%%A"=="TitleId" set "TITLE_ID=%%B"
-    if /i "%%A"=="Game" if /i "%%B"=="TitleId" set "TITLE_ID=%%C"
-)
+rem MicrosoftGame.config stores TitleId as a dedicated XML element.
+for /f "tokens=2 delims=<>" %%A in ('findstr /i /c:"<TitleId>" "%GAME_DIR%MicrosoftGame.config"') do set "TITLE_ID=%%A"
 exit /b 0
 
 :recover_backup
