@@ -43,12 +43,6 @@ set "GAME_DIR=%GAME_INPUT%\"
 
 if not exist "%GAME_EXE%" goto invalid_game_path
 
-    echo.
-    echo [ERROR] No existe el ejecutable indicado.
-    pause
-    popd
-    exit /b 2
-)
 
 set "LARP_GAME_DIR=%GAME_DIR%"
 set "SRE_EXE=%SRE_ROOT%\build\Release\sre-intel.exe"
