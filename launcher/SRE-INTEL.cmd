@@ -63,7 +63,6 @@ if defined LARP_DATA_DIR set "SRE_DATA_ROOT=%LARP_DATA_DIR%"
 if not defined SRE_DATA_ROOT if defined LOCALAPPDATA set "SRE_DATA_ROOT=%LOCALAPPDATA%\larp\data"
 
 set "TITLE_ID=00000000"
-set "TITLE_LINE="
 if exist "%GAME_DIR%MicrosoftGame.config" call :read_title_id
 
 if defined SRE_DATA_ROOT set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
@@ -203,10 +202,11 @@ call :restore_settings
 goto finish
 
 :read_title_id
-for /f "delims=" %%A in ('findstr /i /c:"<TitleId>" "%GAME_DIR%MicrosoftGame.config"') do set "TITLE_LINE=%%A"
-if defined TITLE_LINE set "TITLE_ID=%TITLE_LINE:*<TitleId>=%"
-if defined TITLE_LINE set "TITLE_ID=%TITLE_ID:</TitleId>=%"
-if defined TITLE_LINE set "TITLE_ID=%TITLE_ID: =%"
+rem Read the manifest directly; do not spawn a nested CMD/findstr that can consume launcher input.
+for /f "usebackq tokens=1,2,3 delims=<>" %%A in ("%GAME_DIR%MicrosoftGame.config") do (
+    if /i "%%A"=="TitleId" set "TITLE_ID=%%B"
+    if /i "%%A"=="Game" if /i "%%B"=="TitleId" set "TITLE_ID=%%C"
+)
 exit /b 0
 
 :recover_backup
