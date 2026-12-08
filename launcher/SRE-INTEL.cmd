@@ -34,7 +34,6 @@ if exist "%GAME_INPUT%\game_scarlett_master.exe" (
     set "GAME_EXE=%GAME_INPUT%\game_scarlett_master.exe"
     set "GAME_DIR=%GAME_INPUT%\"
 ) else (
-    set "GAME_EXE=%GAME_INPUT%"
     for %%I in ("%GAME_INPUT%") do (
         set "GAME_EXE=%%~fI"
         set "GAME_DIR=%%~dpI"
@@ -51,26 +50,25 @@ if not exist "%GAME_EXE%" (
 
 set "LARP_GAME_DIR=%GAME_DIR%"
 set "SRE_DATA_ROOT="
-if defined LARP_DATA_DIR (
-    set "SRE_DATA_ROOT=%LARP_DATA_DIR%"
-) else (
-    if defined LOCALAPPDATA set "SRE_DATA_ROOT=%LOCALAPPDATA%\larp\data"
-)
+if defined LARP_DATA_DIR set "SRE_DATA_ROOT=%LARP_DATA_DIR%"
+if not defined SRE_DATA_ROOT if defined LOCALAPPDATA set "SRE_DATA_ROOT=%LOCALAPPDATA%\larp\data"
+
 set "TITLE_ID=00000000"
 set "TITLE_LINE="
 if exist "%GAME_DIR%MicrosoftGame.config" call :read_title_id
 
-rem Recover any settings backup left by a forced close, even before a normal launch.
 if defined SRE_DATA_ROOT set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
 if defined SRE_DATA_ROOT set "SETTINGS_FILE=%SRE_TITLE_DATA%\settings.ini"
 if defined SRE_DATA_ROOT set "BACKUP_FILE=%SETTINGS_FILE%.sre-backup"
+
+rem Restore a backup left by a forced close before asking for the next launch mode.
 if defined BACKUP_FILE call :recover_backup
 if errorlevel 1 (
+    echo [ERROR] No inicio para proteger la configuracion original.
     pause
     popd
     exit /b 7
 )
-
 
 echo.
 echo Idioma del launcher / menu:
@@ -129,11 +127,6 @@ if not defined SRE_DATA_ROOT (
     exit /b 3
 )
 
-set "SRE_TITLE_DATA=%SRE_DATA_ROOT%\%TITLE_ID%"
-set "SETTINGS_FILE=%SRE_TITLE_DATA%\settings.ini"
-set "BACKUP_FILE=%SETTINGS_FILE%.sre-backup"
-set "HAD_SETTINGS=0"
-
 if not exist "%SRE_TITLE_DATA%" md "%SRE_TITLE_DATA%"
 if errorlevel 1 (
     echo [ERROR] No se pudo preparar la carpeta de configuracion.
@@ -142,6 +135,7 @@ if errorlevel 1 (
     exit /b 4
 )
 
+set "HAD_SETTINGS=0"
 if exist "%SETTINGS_FILE%" (
     copy /y "%SETTINGS_FILE%" "%BACKUP_FILE%" >nul
     if errorlevel 1 (
@@ -155,20 +149,8 @@ if exist "%SETTINGS_FILE%" (
 
 copy /y "%SRE_ROOT%\profiles\max-performance.ini" "%SETTINGS_FILE%" >nul
 if errorlevel 1 (
-    echo [ERROR] No se pudo aplicar el perfil. Restaurando configuracion...
-    call :recover_backup
-if exist "%BACKUP_FILE%" (
-    if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
-    move /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
-    if errorlevel 1 (
-        echo [ERROR] No se pudo recuperar el settings.ini original.
-        echo El backup sigue en: "%BACKUP_FILE%"
-        exit /b 1
-    )
-    echo [SRE-INTEL] Se ha recuperado una configuracion anterior.
-)
-exit /b 0
-:restore_settings
+    echo [ERROR] No se pudo aplicar el perfil. Intentando restaurar...
+    call :restore_settings
     pause
     popd
     exit /b 6
@@ -197,9 +179,27 @@ if defined TITLE_LINE set "TITLE_ID=%TITLE_ID:</TitleId>=%"
 if defined TITLE_LINE set "TITLE_ID=%TITLE_ID: =%"
 exit /b 0
 
+:recover_backup
+if exist "%BACKUP_FILE%" (
+    if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
+    move /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
+    if errorlevel 1 (
+        echo [ERROR] No se pudo recuperar el settings.ini original.
+        echo El backup sigue en: "%BACKUP_FILE%"
+        exit /b 1
+    )
+    echo [SRE-INTEL] Se ha recuperado una configuracion anterior.
+)
+exit /b 0
+
 :restore_settings
 if "%HAD_SETTINGS%"=="1" (
     if exist "%BACKUP_FILE%" copy /y "%BACKUP_FILE%" "%SETTINGS_FILE%" >nul
+    if errorlevel 1 (
+        echo [ERROR] No se pudo restaurar settings.ini.
+        echo El backup permanece en: "%BACKUP_FILE%"
+        exit /b 1
+    )
     if exist "%BACKUP_FILE%" del /q "%BACKUP_FILE%"
 ) else (
     if exist "%SETTINGS_FILE%" del /q "%SETTINGS_FILE%"
