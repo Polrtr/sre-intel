@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
             const auto budget = sre::calculate_memory_budget(snapshot);
             constexpr double bytes_per_gib =
                 1024.0 * 1024.0 * 1024.0;
-            const auto gib = [](std::uint64_t bytes) {
+            const auto gib = [bytes_per_gib](std::uint64_t bytes) {
                 return static_cast<double>(bytes) / bytes_per_gib;
             };
 
