@@ -135,7 +135,7 @@ try {
     New-Item -ItemType Directory -Force -Path $secondGame, (Join-Path $dataRoot $secondId) | Out-Null
     [System.IO.File]::WriteAllText(
         (Join-Path $secondGame "MicrosoftGame.config"),
-        "<Game><TitleId>$secondId</TitleId></Game>"
+        ("<Game>" + $crlf + "  <TitleId>$secondId</TitleId>" + $crlf + "</Game>")
     )
     $secondExe = Join-Path $secondGame "game_scarlett_master.exe"
     [System.IO.File]::WriteAllText($secondExe, "test executable placeholder")
