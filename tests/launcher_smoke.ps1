@@ -123,8 +123,8 @@ try {
     Assert-True ($log.Contains("ENV LARP_DSTORAGE_FILE_READS=2")) "maximum mode must limit concurrent DirectStorage reads"
     Assert-True ($log.Contains("ENV LARP_SKIP_INTRO=1")) "maximum mode must skip the intro movie"
     Assert-True ($log.Contains("ENV LARP_SKIP_BINK=1")) "maximum mode must skip one-shot Bink movies"
-    Assert-True ($log.Contains("upscaler_mode = ultra performance")) "settings file must contain the maximum profile"
-    Assert-True ($log.Contains("directional_shadow_quality = low")) "settings file must lower shadow quality"
+    Assert-True ($log.Contains("upscaler_mode = ultra performance")) "settings file must contain the maximum profile. Runtime stub report: $log"
+    Assert-True ($log.Contains("directional_shadow_quality = low")) "settings file must lower shadow quality. Runtime stub report: $log"
     Assert-True ((Read-Text $settingsPath) -ceq $original) "original settings.ini must be restored byte-for-byte"
     Assert-True (-not (Test-Path $backupPath)) "backup must be removed after successful restore"
 
