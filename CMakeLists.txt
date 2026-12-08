@@ -67,10 +67,17 @@ set(LARP_AMD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/larp-amd")
 if(EXISTS "${LARP_AMD_DIR}/Cargo.toml")
     find_program(CARGO_EXECUTABLE cargo)
     if(CARGO_EXECUTABLE)
+        # Keep Cargo's default target directory, then copy the built runtime
+        # to a stable location that the Windows launcher can always find.
+        set(LARP_AMD_EXE "${LARP_AMD_DIR}/target/release/larp${CMAKE_EXECUTABLE_SUFFIX}")
+        set(LARP_AMD_BIN "${CMAKE_CURRENT_SOURCE_DIR}/bin/larp${CMAKE_EXECUTABLE_SUFFIX}")
         add_custom_target(larp-amd-runtime
             COMMAND "${CARGO_EXECUTABLE}" build --release -p larp
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_SOURCE_DIR}/bin"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${LARP_AMD_EXE}" "${LARP_AMD_BIN}"
+            BYPRODUCTS "${LARP_AMD_BIN}"
             WORKING_DIRECTORY "${LARP_AMD_DIR}"
-            COMMENT "Building the pinned LARP-AMD runtime"
+            COMMENT "Building the pinned LARP-AMD runtime and staging it in bin/"
             VERBATIM
         )
     else()
