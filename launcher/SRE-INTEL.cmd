@@ -27,7 +27,9 @@ echo.
 echo Introduce la ruta completa de game_scarlett_master.exe
 echo Tambien puedes pegar la ruta de la carpeta que lo contiene.
 echo.
-set /p "GAME_INPUT=Ruta (sin comillas): "
+set "GAME_INPUT="
+if defined SRE_GAME_INPUT set "GAME_INPUT=%SRE_GAME_INPUT%"
+if not defined GAME_INPUT set /p "GAME_INPUT=Ruta (sin comillas): "
 if not defined GAME_INPUT goto invalid_game_path
 
 if exist "%GAME_INPUT%\game_scarlett_master.exe" goto input_is_folder
@@ -63,6 +65,9 @@ if defined LARP_DATA_DIR set "SRE_DATA_ROOT=%LARP_DATA_DIR%"
 if not defined SRE_DATA_ROOT if defined LOCALAPPDATA set "SRE_DATA_ROOT=%LOCALAPPDATA%\larp\data"
 
 
+set "LANG_TAG="
+if defined SRE_LANG_TAG set "LANG_TAG=%SRE_LANG_TAG%"
+if defined LANG_TAG goto language_selected
 echo.
 echo Idioma del launcher / menu:
 echo   1. English
@@ -85,15 +90,19 @@ if "%LANG_CHOICE%"=="6" set "LANG_TAG=zh-CN"
 if "%LANG_CHOICE%"=="7" set "LANG_TAG=zh-TW"
 if "%LANG_CHOICE%"=="8" set "LANG_TAG=auto"
 if not defined LANG_TAG set "LANG_TAG=auto"
+:language_selected
 set "LARP_LANGUAGE=%LANG_TAG%"
 
+set "MAX_CHOICE="
+if defined SRE_MAX_OPT set "MAX_CHOICE=%SRE_MAX_OPT%"
+if defined MAX_CHOICE goto optimization_choice_selected
 echo.
 echo ¿Quieres activar OPTIMIZACION MAXIMA?
 echo Reduce resolucion, texturas, sombras, reflejos, efectos y distancia de detalle.
 echo No borra archivos ni recursos del juego.
 echo.
-set "MAX_CHOICE="
 set /p "MAX_CHOICE=S/N: "
+:optimization_choice_selected
 
 rem Resolve the title ID after reading all interactive input, so manifest parsing cannot consume it.
 set "TITLE_ID=00000000"
