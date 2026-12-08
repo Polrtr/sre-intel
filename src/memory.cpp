@@ -20,8 +20,8 @@ bool percentage_of(std::uint64_t value,
                    std::uint64_t& result) noexcept {
     const std::uint64_t whole = value / 100u;
     const std::uint64_t remainder = value % 100u;
-    if (whole > std::numeric_limits<std::uint64_t>::max() / percent &&
-        percent != 0u) {
+    if (percent != 0u &&
+        whole > std::numeric_limits<std::uint64_t>::max() / percent) {
         return false;
     }
     result = whole * percent + (remainder * percent) / 100u;
