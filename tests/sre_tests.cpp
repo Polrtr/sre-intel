@@ -100,6 +100,29 @@ void test_translation_and_execution() {
 }
 
 
+
+void test_framebuffer_memory_limit() {
+    constexpr std::size_t required_bytes = 16u * 16u * 7u;
+    bool rejected = false;
+    try {
+        sre::Framebuffer too_large(16, 16, required_bytes - 1u);
+        (void)too_large;
+    } catch (const std::length_error&) {
+        rejected = true;
+    }
+    expect(rejected, "framebuffer refuses allocations above its memory budget");
+
+    bool accepted = true;
+    try {
+        sre::Framebuffer within_budget(16, 16, required_bytes);
+        expect(within_budget.memory_usage_bytes() == required_bytes,
+               "framebuffer reports its RGB and depth payload size");
+    } catch (...) {
+        accepted = false;
+    }
+    expect(accepted, "framebuffer accepts an allocation equal to its budget");
+}
+
 void test_memory_budget() {
     constexpr std::uint64_t gib = 1024ull * 1024ull * 1024ull;
     const sre::SystemMemorySnapshot snapshot{
@@ -162,6 +185,7 @@ int main() {
     test_translation_and_execution();
     test_non_finite_vertices();
     test_memory_budget();
+    test_framebuffer_memory_limit();
 
     if (failures != 0) {
         std::cerr << failures << " test(s) failed\n";
