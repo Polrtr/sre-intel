@@ -6,46 +6,120 @@ title SRE-INTEL Launcher
 pushd "%~dp0.." >nul
 set "SRE_ROOT=%CD%"
 
-set "LARP_DIR=%SRE_ROOT%\\third_party\\larp-amd"
-set "LARP_EXE=%LARP_DIR%\\target\\release\\larp.exe"
-if not exist "%LARP_EXE%" set "LARP_EXE=%SRE_ROOT%\\bin\\larp.exe"
+set "LARP_DIR=%SRE_ROOT%\third_party\larp-amd"
+set "LARP_EXE=%LARP_DIR%\target\release\larp.exe"
+if not exist "%LARP_EXE%" set "LARP_EXE=%SRE_ROOT%\bin\larp.exe"
 
-rem ZIP downloads omit Git submodule contents. Fetch the pinned upstream source and build it automatically.
+rem Bootstrap automatico de dependencias para Windows 11.
 if exist "%LARP_EXE%" goto larp_ready
 echo.
-echo [SRE-INTEL] LARP-AMD no esta instalado. Preparando runtime...
-where cargo >nul 2>nul
+echo [SRE-INTEL] Preparando e instalando dependencias automaticamente...
+
+where winget >nul 2>nul
 if errorlevel 1 (
-    echo [ERROR] Falta Rust/Cargo. Instala Rust desde https://rustup.rs y vuelve a abrir este launcher.
+    echo [ERROR] Windows no tiene winget/App Installer. Instala "Instalador de aplicacion" desde Microsoft Store.
     pause
     popd
-    exit /b 1
+    exit /b 10
 )
-if not exist "%LARP_DIR%\\Cargo.toml" (
-    where git >nul 2>nul
+
+where git >nul 2>nul
+if errorlevel 1 (
+    echo [SRE-INTEL] Instalando Git...
+    winget install --id Git.Git -e --silent --accept-package-agreements --accept-source-agreements
     if errorlevel 1 (
-        echo [ERROR] Falta Git para descargar LARP-AMD.
+        echo [ERROR] No se pudo instalar Git.
         pause
         popd
-        exit /b 1
+        exit /b 11
     )
+)
+set "PATH=%PATH%;%ProgramFiles%\Git\cmd;%ProgramFiles%\Git\bin"
+
+where cargo >nul 2>nul
+if errorlevel 1 (
+    echo [SRE-INTEL] Instalando Rust y Cargo...
+    winget install --id Rustlang.Rustup -e --silent --accept-package-agreements --accept-source-agreements
+    if errorlevel 1 (
+        echo [ERROR] No se pudo instalar Rust.
+        pause
+        popd
+        exit /b 12
+    )
+)
+if exist "%USERPROFILE%\.cargo\bin" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+if exist "%USERPROFILE%\.cargo\bin\rustup.exe" "%USERPROFILE%\.cargo\bin\rustup.exe" toolchain install stable-x86_64-pc-windows-msvc
+if exist "%USERPROFILE%\.cargo\bin\rustup.exe" "%USERPROFILE%\.cargo\bin\rustup.exe" default stable-x86_64-pc-windows-msvc
+if exist "%USERPROFILE%\.cargo\bin" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+
+rem Cargar el entorno MSVC de Visual Studio si CMD no lo tiene activo.
+where cl >nul 2>nul
+if errorlevel 1 (
+    set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+    if exist "%VSWHERE%" (
+        for /f "usebackq tokens=*" %%V in (\`"%VSWHERE%" -latest -products * -property installationPath\`) do set "VSROOT=%%V"
+        if defined VSROOT if exist "%VSROOT%\Common7\Tools\VsDevCmd.bat" call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+    )
+)
+where cl >nul 2>nul
+if errorlevel 1 (
+    echo [SRE-INTEL] Instalando herramientas C++ de Visual Studio...
+    winget install --id Microsoft.VisualStudio.2022.BuildTools -e --silent --accept-package-agreements --accept-source-agreements --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    if errorlevel 1 (
+        echo [ERROR] No se pudieron instalar las herramientas C++ de Visual Studio.
+        echo Abre de nuevo el launcher despues de instalar Visual Studio Build Tools.
+        pause
+        popd
+        exit /b 13
+    )
+    set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+    if exist "%VSWHERE%" (
+        for /f "usebackq tokens=*" %%V in (\`"%VSWHERE%" -latest -products * -property installationPath\`) do set "VSROOT=%%V"
+        if defined VSROOT if exist "%VSROOT%\Common7\Tools\VsDevCmd.bat" call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+    )
+)
+where cargo >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Rust se instalo, pero CMD no encuentra Cargo. Cierra y abre el launcher otra vez.
+    pause
+    popd
+    exit /b 14
+)
+where cl >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Falta el compilador MSVC de C++. Reinicia Windows y vuelve a abrir el launcher.
+    pause
+    popd
+    exit /b 15
+)
+
+if not exist "%LARP_DIR%\Cargo.toml" (
     if exist "%LARP_DIR%" rmdir /s /q "%LARP_DIR%"
-    git clone https://github.com/iceboerg00/larp-amd.git "%LARP_DIR%"
+    echo [SRE-INTEL] Descargando codigo fuente de LARP-AMD...
+    git clone --depth 1 https://github.com/iceboerg00/larp-amd.git "%LARP_DIR%"
     if errorlevel 1 (
         echo [ERROR] No se pudo descargar LARP-AMD.
         pause
         popd
-        exit /b 1
+        exit /b 16
     )
-    git -C "%LARP_DIR%" checkout 6b5c936a56d376f6b3d24225be9cd855eae73b5a
+    git -C "%LARP_DIR%" fetch --depth 1 origin 6b5c936a56d376f6b3d24225be9cd855eae73b5a
     if errorlevel 1 (
-        echo [ERROR] No se pudo fijar la version compatible de LARP-AMD.
+        echo [ERROR] No se pudo descargar la version fijada de LARP-AMD.
         pause
         popd
-        exit /b 1
+        exit /b 17
+    )
+    git -C "%LARP_DIR%" checkout --detach 6b5c936a56d376f6b3d24225be9cd855eae73b5a
+    if errorlevel 1 (
+        echo [ERROR] No se pudo seleccionar la version fijada de LARP-AMD.
+        pause
+        popd
+        exit /b 18
     )
 )
-echo [SRE-INTEL] Compilando LARP-AMD. La primera vez puede tardar...
+echo.
+echo [SRE-INTEL] Compilando LARP-AMD. La primera compilacion puede tardar bastante...
 pushd "%LARP_DIR%" >nul
 cargo build --release -p larp
 if errorlevel 1 (
@@ -53,14 +127,14 @@ if errorlevel 1 (
     echo [ERROR] La compilacion de LARP-AMD fallo.
     pause
     popd
-    exit /b 1
+    exit /b 19
 )
 popd
 if not exist "%LARP_EXE%" (
-    echo [ERROR] Cargo termino pero no encuentro target\\release\\larp.exe.
+    echo [ERROR] La compilacion termino, pero no se encontro target\release\larp.exe.
     pause
     popd
-    exit /b 1
+    exit /b 20
 )
 :larp_ready
 echo.
