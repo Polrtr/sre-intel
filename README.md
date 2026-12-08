@@ -1,52 +1,73 @@
 # SRE-INTEL
 
-Experimental CPU-based 3D rendering and graphics optimization engine.
+**SRE-INTEL** is an experimental C++17 project for CPU-side rendering, memory measurement, and a small graphics-command translation pipeline. Its goal is to test carefully bounded rendering workloads on modest computers—not to claim that a CPU can replace a modern GPU for a complete AAA game.
 
-SRE-INTEL is an educational systems-programming project exploring how selected graphics tasks can be performed efficiently on the CPU, how memory use can be controlled, and how rendering workloads can be measured on modest hardware.
+## Current stage — 0.2.0
 
-## Current status
+- [x] C++17 core library separated from the demo executable
+- [x] RGB framebuffer with checked dimensions
+- [x] CPU triangle rasterizer with depth testing (Z-buffer)
+- [x] Explicit framebuffer memory accounting
+- [x] API-neutral command representation (IR)
+- [x] Translation of the supported common subset: clear color and triangle draw
+- [x] Software command executor
+- [x] Automated tests with CTest
+- [x] GitHub Actions build/test workflow
+- [ ] Real Direct3D 12 command adapter
+- [ ] Real Vulkan command adapter
+- [ ] Clipping, indexed meshes, and perspective-correct interpolation
+- [ ] Reproducible CPU benchmarks and allocation limits
 
-**Stage 0 — project foundation**
+## Two separate responsibilities
 
-- [x] C++17 project structure
-- [x] CMake build configuration
-- [x] CPU framebuffer
-- [x] PPM image output
-- [x] Basic software triangle rasterization
-- [ ] Depth buffer
-- [ ] Vertex/index buffers and mesh loading
-- [ ] Clipping and perspective-correct interpolation
-- [ ] Profiling and memory benchmarks
-- [ ] Optional graphics API interoperability experiments
+1. **SRE-INTEL:** graphics-command normalization/translation, CPU rendering, depth handling, and measurable memory use.
+2. **Launcher and game startup:** kept outside this repository as a separate task handled by OpenCode. SRE-INTEL does not launch a game, locate game executables, modify game files, or bypass platform protections.
 
-This is an experimental renderer, not a finished game engine or a drop-in replacement for a GPU. CPU rendering is expected to be slower for many graphics workloads. Performance and compatibility claims will only be made after reproducible tests.
+## Important translation boundary
+
+The current translation layer accepts already-normalized commands tagged with their source (`Internal`, `Direct3D12Adapter`, or `VulkanAdapter`) and maps the supported operations into SRE's internal render commands. The tags establish the future adapter boundary; **native Direct3D 12/Vulkan capture, driver interception, shader translation, and compatibility with any commercial game are not implemented**.
+
+Unsupported operations are rejected with an explicit message rather than silently pretending to support them. This is intentional: the next adapters must prove each operation with isolated tests.
 
 ## Build
 
-Requirements:
-- CMake 3.20 or newer
-- A C++17 compiler (MSVC, GCC, or Clang)
+Requirements: CMake 3.20+ and a C++17 compiler (MSVC, GCC, or Clang).
 
 ```bash
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run the executable from the build output directory. It writes `sre-intel-output.ppm` to the current working directory.
+Run the demo:
+
+```bash
+./build/sre-intel --width 640 --height 360 --output sre-intel-output.ppm
+```
+
+On Windows with a Visual Studio generator, the executable is normally under `build/Release/`.
+
+## Memory model
+
+The framebuffer uses 3 bytes per pixel for RGB color and 4 bytes per pixel for depth: approximately **7 bytes per pixel**, excluding vector/object overhead and the executable. At 640×360 this is about 1.54 MiB. The program reports the exact storage used by these two buffers.
 
 ## Project layout
 
-- `include/sre/framebuffer.hpp` — framebuffer and color types
-- `src/framebuffer.cpp` — pixel storage, triangle rasterization, PPM export
-- `src/main.cpp` — small rendering demonstration
+- `include/sre/framebuffer.hpp` — framebuffer, vertex, depth and memory API
+- `src/framebuffer.cpp` — CPU rasterizer, depth buffer, PPM output
+- `include/sre/translation.hpp` — normalized source commands and internal render IR
+- `src/translation.cpp` — command translator and software executor
+- `src/main.cpp` — small translated-command rendering demo
+- `tests/sre_tests.cpp` — deterministic correctness tests
+- `docs/ARCHITECTURE.md` — current pipeline and boundaries
 
-## Development principles
+## Development rules
 
-1. Build small, testable rendering features before attempting complex workloads.
-2. Keep memory allocations explicit and measurable.
-3. Prefer deterministic tests and benchmark results over unsupported FPS claims.
-4. Keep optional GPU/API integration separate from the CPU renderer.
-5. Document limitations and hardware requirements honestly.
+- Implement and test one graphics feature at a time.
+- Keep API adapters separate from the software backend.
+- Reject unsupported commands explicitly.
+- Measure memory and performance instead of inventing FPS claims.
+- Keep the launcher separate from the renderer.
 
 ## License
 
