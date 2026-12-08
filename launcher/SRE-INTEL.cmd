@@ -27,8 +27,8 @@ echo.
 echo Introduce la ruta completa de game_scarlett_master.exe
 echo Tambien puedes pegar la ruta de la carpeta que lo contiene.
 echo.
-set /p "GAME_INPUT=Ruta: "
-set "GAME_INPUT=%GAME_INPUT:"=%"
+set /p "GAME_INPUT=Ruta (sin comillas): "
+if not defined GAME_INPUT goto invalid_game_path
 
 if exist "%GAME_INPUT%\game_scarlett_master.exe" goto input_is_folder
 for %%I in ("%GAME_INPUT%") do set "GAME_EXE=%%~fI"
@@ -41,7 +41,8 @@ set "GAME_DIR=%GAME_INPUT%\"
 
 :input_parsed
 
-if not exist "%GAME_EXE%" (
+if not exist "%GAME_EXE%" goto invalid_game_path
+
     echo.
     echo [ERROR] No existe el ejecutable indicado.
     pause
@@ -117,6 +118,14 @@ set "MAX_CHOICE="
 set /p "MAX_CHOICE=S/N: "
 if /i "%MAX_CHOICE%"=="S" goto max_launch
 goto normal_launch
+
+:invalid_game_path
+echo.
+echo [ERROR] No existe el ejecutable indicado o la ruta esta vacia.
+echo Introduce game_scarlett_master.exe o su carpeta, sin comillas.
+pause
+popd
+exit /b 2
 
 :normal_launch
 echo.
