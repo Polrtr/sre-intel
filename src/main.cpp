@@ -5,6 +5,7 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace {
@@ -102,7 +103,7 @@ int main(int argc, char** argv) {
                       << " MiB (soft system-RAM plan)\\n";
         } else {
             std::cerr << "Memory advisory unavailable: " << memory_error
-                      << "; using the framebuffer's normal size checks.\\n";
+                      << "; using the framebuffer's normal size checks.\n";
         }
 
         sre::Framebuffer framebuffer(width, height, framebuffer_budget);
