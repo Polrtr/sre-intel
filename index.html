@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#090d18">
+<title>SRE-INTEL — Proyecto experimental</title>
+<style>
+:root{color-scheme:dark;--bg:#090d18;--panel:#111a2b;--line:#24334c;--text:#e8eefb;--muted:#9aabc5;--blue:#69a7ff;--green:#55d6a2;--amber:#f4c66a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0%,#172b4c 0,transparent 42%),var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif}
+main{width:min(980px,calc(100% - 32px));margin:0 auto;padding:64px 0}
+.eyebrow{color:var(--blue);font-weight:700;letter-spacing:.16em;text-transform:uppercase;font-size:.78rem}
+h1{font-size:clamp(2.5rem,8vw,5rem);line-height:1;margin:14px 0}h2{font-size:1.35rem;margin:0 0 14px}
+p{color:var(--muted)}.lead{font-size:1.18rem;max-width:720px}
+a{color:var(--blue)}.actions{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0 38px}.button{display:inline-block;padding:11px 17px;border:1px solid var(--line);border-radius:10px;text-decoration:none;font-weight:650}.primary{background:#1d4e89;border-color:#3475bd;color:white}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:18px 0 34px}
+.card{background:linear-gradient(145deg,#121d30,#0e1625);border:1px solid var(--line);border-radius:15px;padding:20px}
+.status{display:inline-block;font-size:.78rem;padding:3px 9px;border-radius:99px;background:#153b32;color:var(--green);font-weight:700}
+.pending{background:#42351b;color:var(--amber)}ul{padding-left:20px;color:var(--muted)}li{margin:7px 0}
+.metric{font-size:2rem;font-weight:800;color:var(--green)}footer{border-top:1px solid var(--line);margin-top:42px;padding-top:20px;color:var(--muted);font-size:.88rem}
+code{color:#b9d4ff;background:#172238;padding:2px 5px;border-radius:5px}
+</style>
+</head>
+<body><main>
+<div class="eyebrow">Proyecto independiente · Investigación experimental</div>
+<h1>SRE-INTEL</h1>
+<p class="lead">Proyecto experimental de compatibilidad y ejecución para investigar cómo cargar y ejecutar componentes de software de Xbox en un entorno Windows, con una ruta de renderizado por CPU. El objetivo de investigación incluye estudiar la ejecución de <strong>GTA VI</strong>; todavía no existe compatibilidad funcional con el juego.</p>
+<div class="actions"><a class="button primary" href="https://sre-intel.lovable.app">Web oficial</a><a class="button" href="https://github.com/Polrtr/sre-intel">Repositorio</a></div>
+
+<section class="grid">
+<div class="card"><div class="eyebrow">Pruebas automatizadas</div><div class="metric">9/9</div><p>Tests reportados como superados en la última ejecución de CTest.</p></div>
+<div class="card"><div class="eyebrow">Relocaciones</div><div class="metric">598.282</div><p>Entradas DIR64 reportadas como aplicadas correctamente al cargar el PE.</p></div>
+<div class="card"><div class="eyebrow">Estado actual</div><p><span class="status pending">Fase 4 · En desarrollo</span></p><p>Binding real de la IAT: identificar y resolver los imports dinámicos del título.</p></div>
+</section>
+
+<section class="card">
+<h2>Progreso técnico</h2>
+<ul>
+<li><strong>Fase 1 — PE loader:</strong> análisis y preparación del ejecutable PE.</li>
+<li><strong>Fase 2 — Relocations:</strong> aplicación de 598.282 relocaciones DIR64; validación TLS sin callbacks.</li>
+<li><strong>Fase 3 — Ejecución controlada:</strong> ejecutor x86-64 con stack dedicado, captura de excepciones mediante VEH y watchdog. Tests del ejecutor para retorno, fallo y timeout.</li>
+<li><strong>Hito demostrado:</strong> el código de entrada del ejecutable real llegó a ejecutarse y terminó en una Access Violation controlada.</li>
+<li><strong>Fase 4 — IAT:</strong> en curso. Se ha delimitado una región de tablas en <code>.rdata</code> (<code>0x6793490–0x67942a0</code>) y se está implementando el binding de entradas de 32 bits que contienen RVAs.</li>
+</ul>
+</section>
+
+<section class="grid">
+<div class="card"><h2>Qué está implementado</h2><ul>
+<li>Loader PE y relocaciones DIR64.</li><li>Registro HLE y búsqueda de símbolos por nombre.</li><li>Ejecutor controlado y watchdog.</li><li>Stubs software iniciales para algunas APIs de memoria y D3D12 Xbox.</li><li>Asociación experimental de dispositivo D3D12 software con CpuDevice.</li>
+</ul></div>
+<div class="card"><h2>Qué falta</h2><ul>
+<li>Completar y validar el binding de la IAT.</li><li>Implementar más APIs Xbox y dependencias del título.</li><li>Superar la inicialización del ejecutable.</li><li>Conectar comandos gráficos reales al renderizador CPU.</li><li>Pruebas de rendimiento, memoria y estabilidad.</li>
+</ul></div>
+</section>
+
+<section class="card">
+<h2>Estado y limitaciones</h2>
+<p>Los resultados descritos son avances experimentales comunicados por el equipo y no equivalen a compatibilidad completa. La ejecución se detiene actualmente en una barrera de imports/IAT. Los stubs de D3D12 son software y no proporcionan una implementación completa de la API ni renderizado real del juego.</p>
+<p><strong>GTA VI no está declarado compatible ni jugable.</strong> No se publican FPS, benchmarks ni promesas de funcionamiento.</p>
+</section>
+<footer>SRE-INTEL es un proyecto independiente y no está afiliado, respaldado ni asociado con Rockstar Games o Take-Two Interactive. Las marcas pertenecen a sus respectivos propietarios.</footer>
+</main></body></html>

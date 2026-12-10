@@ -1,74 +1,41 @@
 # SRE-INTEL
 
-**SRE-INTEL** is an experimental C++17 project for CPU-side rendering, memory measurement, and a small graphics-command translation pipeline. Its goal is to test carefully bounded rendering workloads on modest computers—not to claim that a CPU can replace a modern GPU for a complete AAA game.
+**Proyecto independiente de investigación experimental sobre carga PE, ejecución controlada y compatibilidad de APIs Xbox en Windows.**
 
-## Current stage — 0.2.0
+🌐 **Web oficial:** https://sre-intel.lovable.app  
+💻 **Repositorio:** https://github.com/Polrtr/sre-intel
 
-- [x] C++17 core library separated from the demo executable
-- [x] RGB framebuffer with checked dimensions
-- [x] CPU triangle rasterizer with depth testing (Z-buffer)
-- [x] Explicit framebuffer memory accounting
-- [x] API-neutral command representation (IR)
-- [x] Translation of the supported common subset: clear color and triangle draw
-- [x] Software command executor
-- [x] Automated tests with CTest
-- [x] GitHub Actions build/test workflow
-- [ ] Real Direct3D 12 command adapter
-- [ ] Real Vulkan command adapter
-- [ ] Clipping, indexed meshes, and perspective-correct interpolation
-- [ ] Reproducible CPU benchmarks and allocation limits
+> **Estado:** Fase 4 en desarrollo — binding de la IAT del título.
 
-## Two separate responsibilities
+## Progreso actual
 
-1. **SRE-INTEL:** graphics-command normalization/translation, CPU rendering, depth handling, and measurable memory use.
-2. **Launcher and game startup:** kept outside this repository as a separate task handled by OpenCode. SRE-INTEL does not launch a game, locate game executables, modify game files, or bypass platform protections.
+- **Fase 1 — PE loader:** análisis y preparación del ejecutable PE.
+- **Fase 2 — Relocations:** 598.282 relocaciones DIR64 reportadas como aplicadas correctamente. TLS validado sin callbacks.
+- **Fase 3 — Ejecución controlada:** ejecutor x86-64 con stack propio, captura de excepciones mediante VEH y watchdog. Los 9 tests de CTest pasan según el último informe.
+- **Hito demostrado:** el código de entrada del ejecutable real llegó a ejecutarse y terminó en una Access Violation controlada.
+- **Fase 4 — IAT (en desarrollo):** región de tablas delimitada en `.rdata` (`0x6793490–0x67942a0`). Las entradas son RVAs de 32 bits; se está implementando su resolución y binding.
 
-## Important translation boundary
+## Componentes implementados
 
-The current translation layer accepts already-normalized commands tagged with their source (`Internal`, `Direct3D12Adapter`, or `VulkanAdapter`) and maps the supported operations into SRE's internal render commands. The tags establish the future adapter boundary; **native Direct3D 12/Vulkan capture, driver interception, shader translation, and compatibility with any commercial game are not implemented**.
+- Loader PE y aplicación de relocaciones DIR64.
+- Registro HLE y búsqueda de símbolos por nombre.
+- Ejecutor controlado con stack dedicado, VEH y watchdog.
+- Stubs software iniciales para APIs de memoria y D3D12 Xbox.
+- Asociación experimental entre el dispositivo D3D12 software y `CpuDevice`.
 
-Unsupported operations are rejected with an explicit message rather than silently pretending to support them. This is intentional: the next adapters must prove each operation with isolated tests.
+## Próximos objetivos
 
-## Build
+1. Completar y validar el binding de la IAT.
+2. Resolver imports dinámicos mediante HLE/host.
+3. Identificar e implementar las siguientes APIs Xbox necesarias.
+4. Avanzar en la inicialización del título.
+5. Conectar comandos gráficos reales al renderizador CPU.
+6. Medir estabilidad, uso de RAM y rendimiento.
 
-Requirements: CMake 3.20+ and a C++17 compiler (MSVC, GCC, or Clang).
+## Estado real
 
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
+**GTA VI todavía no es compatible ni jugable con SRE-INTEL.** Se ha demostrado ejecución controlada del código de entrada, pero la ejecución se detiene actualmente en una barrera de imports/IAT. Los stubs D3D12 existentes son software y no constituyen una implementación completa de D3D12 ni un renderizador funcional del juego.
 
-Run the demo:
+Los resultados reflejan el último informe de desarrollo y deben volver a verificarse con cada compilación.
 
-```bash
-./build/sre-intel --width 640 --height 360 --output sre-intel-output.ppm
-```
-
-On Windows with a Visual Studio generator, the executable is normally under `build/Release/`.
-
-## Memory model
-
-The framebuffer uses 3 bytes per pixel for RGB color and 4 bytes per pixel for depth: approximately **7 bytes per pixel**, excluding vector/object overhead and the executable. At 640×360 this is about 1.54 MiB. The program reports the exact storage used by these two buffers.
-
-## Project layout
-
-- `include/sre/framebuffer.hpp` — framebuffer, vertex, depth and memory API
-- `src/framebuffer.cpp` — CPU rasterizer, depth buffer, PPM output
-- `include/sre/translation.hpp` — normalized source commands and internal render IR
-- `src/translation.cpp` — command translator and software executor
-- `src/main.cpp` — small translated-command rendering demo
-- `tests/sre_tests.cpp` — deterministic correctness tests
-- `docs/ARCHITECTURE.md` — current pipeline and boundaries
-
-## Development rules
-
-- Implement and test one graphics feature at a time.
-- Keep API adapters separate from the software backend.
-- Reject unsupported commands explicitly.
-- Measure memory and performance instead of inventing FPS claims.
-- Keep the launcher separate from the renderer.
-
-## License
-
-No license has been selected yet. Until one is added, all rights are reserved by the copyright holder.
+SRE-INTEL es un proyecto independiente, no afiliado ni respaldado por Rockstar Games o Take-Two Interactive.
