@@ -5,8 +5,10 @@
 #include "sre/d3d12x_com.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <new>
 #include <vector>
 
@@ -33,6 +35,94 @@ void fill_not_impl(Vtbl& vtbl) {
         p[i] = reinterpret_cast<void*>(&not_impl);
     }
 }
+
+// ---------------------------------------------------------------------------
+// ID3D12Fence
+// ---------------------------------------------------------------------------
+
+struct SoftwareFence {
+    ID3D12Fence iface;
+    std::atomic<LONG> ref{1};
+    std::atomic<UINT64> value{0};
+    std::mutex mutex;
+    std::condition_variable cv;
+    HANDLE event = nullptr;
+    UINT64 event_value = 0;
+};
+
+HRESULT STDMETHODCALLTYPE fence_QueryInterface(ID3D12Fence* self, REFIID iid,
+                                               void** out) {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    if (IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, IID_ID3D12Fence)) {
+        *out = self;
+        (void)self->lpVtbl->AddRef(self);
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+ULONG STDMETHODCALLTYPE fence_AddRef(ID3D12Fence* self) {
+    auto* f = reinterpret_cast<SoftwareFence*>(self);
+    return static_cast<ULONG>(++f->ref);
+}
+
+ULONG STDMETHODCALLTYPE fence_Release(ID3D12Fence* self) {
+    auto* f = reinterpret_cast<SoftwareFence*>(self);
+    const LONG r = --f->ref;
+    if (r == 0) {
+        if (f->event) CloseHandle(f->event);
+        --g_live_objects;
+        delete f;
+    }
+    return static_cast<ULONG>(r);
+}
+
+UINT64 STDMETHODCALLTYPE fence_GetCompletedValue(ID3D12Fence* self) {
+    auto* f = reinterpret_cast<SoftwareFence*>(self);
+    return f->value.load();
+}
+
+HRESULT STDMETHODCALLTYPE fence_SetEventOnCompletion(ID3D12Fence* self,
+                                                     UINT64 value,
+                                                     HANDLE event) {
+    auto* f = reinterpret_cast<SoftwareFence*>(self);
+    std::lock_guard<std::mutex> lock(f->mutex);
+    if (f->value.load() >= value) {
+        if (event) SetEvent(event);
+    } else {
+        f->event = event;
+        f->event_value = value;
+    }
+    return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE fence_Signal(ID3D12Fence* self, UINT64 value) {
+    auto* f = reinterpret_cast<SoftwareFence*>(self);
+    {
+        std::lock_guard<std::mutex> lock(f->mutex);
+        // A fence never goes backwards.
+        if (value > f->value.load()) f->value.store(value);
+        if (f->event && f->value.load() >= f->event_value) {
+            SetEvent(f->event);
+            f->event = nullptr;
+        }
+    }
+    f->cv.notify_all();
+    return S_OK;
+}
+
+ID3D12FenceVtbl g_fence_vtbl = [] {
+    ID3D12FenceVtbl v{};
+    fill_not_impl(v);
+    v.QueryInterface = fence_QueryInterface;
+    v.AddRef = fence_AddRef;
+    v.Release = fence_Release;
+    v.GetCompletedValue = fence_GetCompletedValue;
+    v.SetEventOnCompletion = fence_SetEventOnCompletion;
+    v.Signal = fence_Signal;
+    return v;
+}();
 
 // ---------------------------------------------------------------------------
 // ID3D12CommandQueue
@@ -105,6 +195,26 @@ void STDMETHODCALLTYPE queue_BeginEvent(ID3D12CommandQueue*, UINT,
                                         const void*, UINT) {}
 void STDMETHODCALLTYPE queue_EndEvent(ID3D12CommandQueue*) {}
 
+// The software queue executes synchronously, so Signal reaches the CPU fence
+// immediately and Wait only blocks when the title waits for a value that has
+// not been produced yet.
+HRESULT STDMETHODCALLTYPE queue_Signal(ID3D12CommandQueue* self,
+                                      ID3D12Fence* fence, UINT64 value) {
+    (void)self;
+    if (!fence) return E_POINTER;
+    return fence->lpVtbl->Signal(fence, value);
+}
+
+HRESULT STDMETHODCALLTYPE queue_Wait(ID3D12CommandQueue* self,
+                                    ID3D12Fence* fence, UINT64 value) {
+    (void)self;
+    if (!fence) return E_POINTER;
+    auto* f = reinterpret_cast<SoftwareFence*>(fence);
+    std::unique_lock<std::mutex> lock(f->mutex);
+    f->cv.wait(lock, [f, value] { return f->value.load() >= value; });
+    return S_OK;
+}
+
 ID3D12CommandQueueVtbl g_queue_vtbl = [] {
     ID3D12CommandQueueVtbl v{};
     fill_not_impl(v);
@@ -116,6 +226,8 @@ ID3D12CommandQueueVtbl g_queue_vtbl = [] {
     v.SetMarker = queue_SetMarker;
     v.BeginEvent = queue_BeginEvent;
     v.EndEvent = queue_EndEvent;
+    v.Signal = queue_Signal;
+    v.Wait = queue_Wait;
     return v;
 }();
 
@@ -893,6 +1005,36 @@ HRESULT STDMETHODCALLTYPE dev_CheckFeatureSupport(
         options->RelaxedFormatCastingSupported = FALSE;
         return S_OK;
     }
+    if (feature == D3D12_FEATURE_ARCHITECTURE &&
+        data_size >= sizeof(D3D12_FEATURE_DATA_ARCHITECTURE)) {
+        auto* arch = static_cast<D3D12_FEATURE_DATA_ARCHITECTURE*>(data);
+        std::memset(arch, 0, sizeof(*arch));
+        arch->NodeIndex = 0;
+        arch->TileBasedRenderer = FALSE;
+        arch->UMA = TRUE; // the CPU backend has a single memory pool
+        arch->CacheCoherentUMA = TRUE;
+        return S_OK;
+    }
+    if (feature == D3D12_FEATURE_D3D12_OPTIONS &&
+        data_size >= sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS)) {
+        auto* options = static_cast<D3D12_FEATURE_DATA_D3D12_OPTIONS*>(data);
+        std::memset(options, 0, sizeof(*options));
+        // Conservative: only what the CPU backend really provides. No tiled
+        // resources, no ROVs, no conservative rasterization, no logic op.
+        options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_1;
+        options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_1;
+        options->MaxGPUVirtualAddressBitsPerResource = 32;
+        return S_OK;
+    }
+    if (feature == D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT &&
+        data_size >= sizeof(D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT)) {
+        auto* va = static_cast<D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT*>(
+            data);
+        std::memset(va, 0, sizeof(*va));
+        va->MaxGPUVirtualAddressBitsPerResource = 32;
+        va->MaxGPUVirtualAddressBitsPerProcess = 32;
+        return S_OK;
+    }
     return E_NOTIMPL;
 }
 
@@ -901,9 +1043,12 @@ HRESULT STDMETHODCALLTYPE dev_CreateCommandQueue(
     void** out) {
     if (!out) return E_POINTER;
     *out = nullptr;
+    if (!IsEqualIID(iid, IID_IUnknown) &&
+        !IsEqualIID(iid, IID_ID3D12CommandQueue)) {
+        return E_NOINTERFACE;
+    }
     auto* d = reinterpret_cast<SoftwareDevice*>(self);
     (void)desc;
-    (void)iid;
     ID3D12CommandQueue* q = create_command_queue(*d->sw);
     if (!q) return E_OUTOFMEMORY;
     *out = q;
@@ -914,9 +1059,12 @@ HRESULT STDMETHODCALLTYPE dev_CreateCommandAllocator(
     ID3D12Device* self, D3D12_COMMAND_LIST_TYPE type, REFIID iid, void** out) {
     if (!out) return E_POINTER;
     *out = nullptr;
+    if (!IsEqualIID(iid, IID_IUnknown) &&
+        !IsEqualIID(iid, IID_ID3D12CommandAllocator)) {
+        return E_NOINTERFACE;
+    }
     auto* d = reinterpret_cast<SoftwareDevice*>(self);
     (void)type;
-    (void)iid;
     ID3D12CommandAllocator* a = create_command_allocator(*d->sw);
     if (!a) return E_OUTOFMEMORY;
     *out = a;
@@ -929,11 +1077,14 @@ HRESULT STDMETHODCALLTYPE dev_CreateGraphicsCommandList(
     REFIID iid, void** out) {
     if (!out) return E_POINTER;
     *out = nullptr;
+    if (!IsEqualIID(iid, IID_IUnknown) &&
+        !IsEqualIID(iid, IID_ID3D12GraphicsCommandList)) {
+        return E_NOINTERFACE;
+    }
     auto* d = reinterpret_cast<SoftwareDevice*>(self);
     (void)node_mask;
     (void)type;
     (void)initial_state;
-    (void)iid;
     ID3D12GraphicsCommandList* l =
         create_graphics_command_list(*d->sw, allocator);
     if (!l) return E_OUTOFMEMORY;
@@ -1053,6 +1204,26 @@ HRESULT STDMETHODCALLTYPE dev_CreateGraphicsPipelineState(
     return S_OK;
 }
 
+HRESULT STDMETHODCALLTYPE dev_CreateFence(ID3D12Device* self,
+                                          UINT64 initial_value,
+                                          D3D12_FENCE_FLAGS flags,
+                                          REFIID iid, void** out) {
+    (void)self;
+    (void)flags;
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualIID(iid, IID_IUnknown) && !IsEqualIID(iid, IID_ID3D12Fence)) {
+        return E_NOINTERFACE;
+    }
+    auto* f = new (std::nothrow) SoftwareFence();
+    if (!f) return E_OUTOFMEMORY;
+    f->iface.lpVtbl = &g_fence_vtbl;
+    f->value.store(initial_value);
+    ++g_live_objects;
+    *out = &f->iface;
+    return S_OK;
+}
+
 ID3D12DeviceVtbl g_device_vtbl = [] {
     ID3D12DeviceVtbl v{};
     fill_not_impl(v);
@@ -1071,6 +1242,7 @@ ID3D12DeviceVtbl g_device_vtbl = [] {
     v.CreateShaderResourceView = dev_CreateShaderResourceView;
     v.CreateDepthStencilView = dev_CreateDepthStencilView;
     v.CreateGraphicsPipelineState = dev_CreateGraphicsPipelineState;
+    v.CreateFence = dev_CreateFence;
     return v;
 }();
 

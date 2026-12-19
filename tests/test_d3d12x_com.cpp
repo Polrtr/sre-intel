@@ -489,6 +489,113 @@ void test_check_feature_support_enhanced_barriers() {
     dev->lpVtbl->Release(dev);
 }
 
+void test_fence() {
+    ID3D12Device* dev = create_device(D3D12XSoftwareDevice::instance());
+    expect(dev != nullptr, "device created (fence)");
+    if (!dev) return;
+
+    ID3D12Fence* fence = nullptr;
+    expect(dev->lpVtbl->CreateFence(dev, 5, D3D12_FENCE_FLAG_NONE,
+                                   IID_ID3D12Fence,
+                                   reinterpret_cast<void**>(&fence)) == S_OK &&
+               fence != nullptr,
+           "CreateFence returns an ID3D12Fence");
+    if (fence) {
+        expect(fence->lpVtbl->GetCompletedValue(fence) == 5,
+               "fence starts at the requested value");
+        expect(fence->lpVtbl->Signal(fence, 7) == S_OK &&
+                   fence->lpVtbl->GetCompletedValue(fence) == 7,
+               "Signal advances the fence value");
+        expect(fence->lpVtbl->Signal(fence, 3) == S_OK &&
+                   fence->lpVtbl->GetCompletedValue(fence) == 7,
+               "Signal never lowers the completed value");
+
+        HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        expect(fence->lpVtbl->SetEventOnCompletion(fence, 7, event) == S_OK &&
+                   WaitForSingleObject(event, 0) == WAIT_OBJECT_0,
+               "SetEventOnCompletion signals an already reached value");
+        ResetEvent(event);
+        expect(fence->lpVtbl->SetEventOnCompletion(fence, 9, event) == S_OK &&
+                   WaitForSingleObject(event, 0) == WAIT_TIMEOUT,
+               "SetEventOnCompletion waits for a future value");
+        expect(fence->lpVtbl->Signal(fence, 9) == S_OK &&
+                   WaitForSingleObject(event, 0) == WAIT_OBJECT_0,
+               "Signal completes the pending event");
+        CloseHandle(event);
+
+        void* unk = nullptr;
+        expect(fence->lpVtbl->QueryInterface(fence, IID_IUnknown, &unk) ==
+                       S_OK &&
+                   unk == fence,
+               "fence QI(IUnknown) returns the same object");
+        if (unk) fence->lpVtbl->Release(fence); // QI reference
+        expect(fence->lpVtbl->AddRef(fence) == 2, "fence AddRef");
+        expect(fence->lpVtbl->Release(fence) == 1, "fence Release");
+        expect(fence->lpVtbl->Release(fence) == 0, "fence last Release is 0");
+    }
+
+    // CreateFence refuses an unrelated interface instead of faking it.
+    void* bad = reinterpret_cast<void*>(1);
+    expect(dev->lpVtbl->CreateFence(dev, 0, D3D12_FENCE_FLAG_NONE,
+                                   IID_ID3D12Resource, &bad) == E_NOINTERFACE &&
+               bad == nullptr,
+           "CreateFence refuses an unrelated IID");
+
+    // Queue Signal/Wait operate on the CPU fence.
+    ID3D12CommandQueue* queue = nullptr;
+    expect(dev->lpVtbl->CreateCommandQueue(
+               dev, nullptr, IID_ID3D12CommandQueue,
+               reinterpret_cast<void**>(&queue)) == S_OK &&
+               queue != nullptr,
+           "queue created (fence test)");
+    ID3D12Fence* fence2 = nullptr;
+    if (queue) {
+        dev->lpVtbl->CreateFence(dev, 0, D3D12_FENCE_FLAG_NONE,
+                                IID_ID3D12Fence,
+                                reinterpret_cast<void**>(&fence2));
+    }
+    if (queue && fence2) {
+        expect(queue->lpVtbl->Signal(queue, fence2, 3) == S_OK &&
+                   fence2->lpVtbl->GetCompletedValue(fence2) == 3,
+               "queue Signal advances the fence");
+        expect(queue->lpVtbl->Wait(queue, fence2, 3) == S_OK,
+               "queue Wait on a reached value returns immediately");
+    }
+    if (fence2) fence2->lpVtbl->Release(fence2);
+    if (queue) queue->lpVtbl->Release(queue);
+    dev->lpVtbl->Release(dev);
+}
+
+void test_feature_support_core() {
+    ID3D12Device* dev = create_device(D3D12XSoftwareDevice::instance());
+    expect(dev != nullptr, "device created (core feature support)");
+    if (!dev) return;
+
+    D3D12_FEATURE_DATA_ARCHITECTURE arch{};
+    expect(dev->lpVtbl->CheckFeatureSupport(
+               dev, D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch)) == S_OK,
+           "CheckFeatureSupport(ARCHITECTURE) returns S_OK");
+    expect(arch.UMA == TRUE, "architecture reports UMA memory");
+
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+    expect(dev->lpVtbl->CheckFeatureSupport(
+               dev, D3D12_FEATURE_D3D12_OPTIONS, &options,
+               sizeof(options)) == S_OK,
+           "CheckFeatureSupport(OPTIONS) returns S_OK");
+    expect(options.ResourceBindingTier == D3D12_RESOURCE_BINDING_TIER_1,
+           "resource binding tier is the conservative tier 1");
+
+    D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT va{};
+    expect(dev->lpVtbl->CheckFeatureSupport(
+               dev, D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT, &va,
+               sizeof(va)) == S_OK,
+           "CheckFeatureSupport(GPU_VIRTUAL_ADDRESS_SUPPORT) returns S_OK");
+    expect(va.MaxGPUVirtualAddressBitsPerResource == 32,
+           "GPU virtual address bits are reported");
+
+    dev->lpVtbl->Release(dev);
+}
+
 } // namespace
 
 int main() {
@@ -505,6 +612,8 @@ int main() {
     test_integration_device_resource_list_cpu();
     test_d3d12xs_hle_connects_com_device();
     test_check_feature_support_enhanced_barriers();
+    test_fence();
+    test_feature_support_core();
 
     if (failures != 0) {
         std::cerr << failures << " d3d12x-com test(s) failed\n";

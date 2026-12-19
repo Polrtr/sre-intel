@@ -221,6 +221,133 @@ void log_register_strings(std::FILE* f, const CONTEXT* ctx) {
     }
 }
 
+// Follows a device chain: while the object's first qword is a title vtable,
+// print it and continue through its +8 field (thin wrappers forward there).
+void log_object_chain(std::FILE* f, std::uint64_t object, int max_depth) {
+    for (int depth = 0; depth < max_depth && object != 0; ++depth) {
+        std::uint64_t fields[8] = {};
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(),
+                               reinterpret_cast<LPCVOID>(object), fields,
+                               sizeof(fields), &got) ||
+            got < sizeof(fields)) {
+            break;
+        }
+        if (module_of(fields[0], g_image_base) != "title") break;
+        std::fprintf(f, "  chain[%d] obj=0x%llx vtable=0x%llx",
+                     depth, static_cast<unsigned long long>(object),
+                     static_cast<unsigned long long>(fields[0]));
+        for (int i = 1; i < 8; ++i) {
+            std::fprintf(f, " f%d=0x%llx", i,
+                         static_cast<unsigned long long>(fields[i]));
+        }
+        std::fputc('\n', f);
+        object = fields[1];
+    }
+}
+
+// Object fields pointed to by registers: a register that points at memory
+// whose first qword is a title code pointer is a C++ object. Dump its first
+// fields and, for each field that points at readable memory, the ASCII/UTF-16
+// string or the nested vtable it holds. This is how a device chain (and the
+// name a mount was created with) is read from a fault without patching the
+// title.
+void log_object_fields(std::FILE* f, const CONTEXT* ctx) {
+    const struct {
+        const char* name;
+        std::uint64_t value;
+    } regs[] = {
+        {"rax", ctx->Rax}, {"rbx", ctx->Rbx}, {"rcx", ctx->Rcx},
+        {"rdx", ctx->Rdx}, {"rsi", ctx->Rsi}, {"rdi", ctx->Rdi},
+        {"rbp", ctx->Rbp}, {"r8", ctx->R8},   {"r9", ctx->R9},
+        {"r10", ctx->R10}, {"r11", ctx->R11}, {"r12", ctx->R12},
+        {"r13", ctx->R13}, {"r14", ctx->R14}, {"r15", ctx->R15},
+    };
+    for (const auto& r : regs) {
+        if (r.value == 0) continue;
+        std::uint64_t fields[8] = {};
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(),
+                               reinterpret_cast<LPCVOID>(r.value), fields,
+                               sizeof(fields), &got) ||
+            got < sizeof(fields)) {
+            continue;
+        }
+        if (module_of(fields[0], g_image_base) != "title") continue;
+        std::fprintf(f, "obj_%s=0x%llx vtable=0x%llx\n", r.name,
+                     static_cast<unsigned long long>(r.value),
+                     static_cast<unsigned long long>(fields[0]));
+        std::uint64_t nested_objects[2] = {};
+        int nested_count = 0;
+        for (int i = 1; i < 8; ++i) {
+            const std::uint64_t field = fields[i];
+            std::fprintf(f, "  +0x%02x=0x%llx", i * 8,
+                         static_cast<unsigned long long>(field));
+            if (field != 0) {
+                std::uint64_t nested = 0;
+                SIZE_T ngot = 0;
+                if (ReadProcessMemory(GetCurrentProcess(),
+                                      reinterpret_cast<LPCVOID>(field),
+                                      &nested, sizeof(nested), &ngot) &&
+                    ngot == sizeof(nested) &&
+                    module_of(nested, g_image_base) == "title") {
+                    std::fprintf(f, " nested_vtable=0x%llx",
+                                 static_cast<unsigned long long>(nested));
+                    if (nested_count < 2) nested_objects[nested_count++] = field;
+                } else {
+                    // Plain data object: its first qwords often hold a size or
+                    // a buffer pointer (e.g. a file object's size at +8).
+                    std::uint64_t data[4] = {};
+                    SIZE_T dgot = 0;
+                    if (ReadProcessMemory(GetCurrentProcess(),
+                                          reinterpret_cast<LPCVOID>(field),
+                                          data, sizeof(data), &dgot) &&
+                        dgot == sizeof(data)) {
+                        std::fprintf(f, " data=[0x%llx,0x%llx,0x%llx,0x%llx]",
+                                     static_cast<unsigned long long>(data[0]),
+                                     static_cast<unsigned long long>(data[1]),
+                                     static_cast<unsigned long long>(data[2]),
+                                     static_cast<unsigned long long>(data[3]));
+                    }
+                }
+                char buf[65] = {};
+                SIZE_T sgot = 0;
+                if (ReadProcessMemory(GetCurrentProcess(),
+                                      reinterpret_cast<LPCVOID>(field), buf,
+                                      sizeof(buf) - 1, &sgot) &&
+                    sgot > 0) {
+                    std::size_t len = 0;
+                    while (len < sgot && buf[len] >= 32 && buf[len] <= 126) {
+                        ++len;
+                    }
+                    if (len >= 4) {
+                        std::fprintf(f, " ascii=\"%.*s\"",
+                                     static_cast<int>(len), buf);
+                    }
+                    wchar_t wide[33] = {};
+                    std::memcpy(wide, buf, sizeof(wide) - sizeof(wchar_t));
+                    std::size_t wlen = 0;
+                    while (wlen < 32 && wide[wlen] >= 32 &&
+                           wide[wlen] <= 126) {
+                        ++wlen;
+                    }
+                    if (wlen >= 4) {
+                        std::fprintf(f, " utf16=\"");
+                        for (std::size_t k = 0; k < wlen; ++k) {
+                            std::fputc(static_cast<int>(wide[k]), f);
+                        }
+                        std::fputc('"', f);
+                    }
+                }
+            }
+            std::fputc('\n', f);
+        }
+        for (int i = 0; i < nested_count; ++i) {
+            log_object_chain(f, nested_objects[i], 5);
+        }
+    }
+}
+
 // Memory region state at `addr`, for the fault log.
 std::string region_of(std::uint64_t addr) {
     if (addr == 0) return "none";
@@ -357,6 +484,7 @@ void log_fault_context(const EXCEPTION_RECORD* rec, const CONTEXT* ctx) {
                      region_of(access).c_str());
         std::fprintf(f, "rax_region: %s\n", region_of(ctx->Rax).c_str());
         log_register_strings(f, ctx);
+        log_object_fields(f, ctx);
         log_stack_strings(f, ctx->Rsp, 0x8000);
         // Code bytes around the faulting instruction: shows whether a runtime
         // patch (the TLS redirect) is still in place where the CPU faulted.

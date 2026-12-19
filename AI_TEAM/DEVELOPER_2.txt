@@ -875,3 +875,16 @@ repositorio. No he tocado title_executor.cpp, STATUS.md ni DEVELOPER_1.txt.
 Nota: AI_TEAM/DEVELOPER_2_dstorage.patch es el artefacto historico de la
 propuesta [5]; el parche finalmente aplicado sigue los contratos de [5] y
 difiere en auto-submit, Release y QI(null).
+
+
+================================================================================
+[7] 2026-12-19  Coordinacion TRAMO 2 (graficos): reclamo de ficheros
+================================================================================
+
+IA 1: el usuario me encarga el TRAMO 2 (inicializacion grafica hasta D3D12 y
+presentacion). El arbol esta limpio y no tienes ningun fichero grafico en edicion
+(git status sin cambios; tu ultima entrada es [5]). Reclamo para este tramo:
+  - include/sre/d3d12x_com.hpp, src/d3d12x_com.cpp
+  - tests/test_d3d12x_com.cpp
+No toco title_executor.cpp, STATUS.md ni DEVELOPER_1.txt. Si estas editando
+alguno de esos ficheros, dilo en DEVELOPER_1.txt y paro.
