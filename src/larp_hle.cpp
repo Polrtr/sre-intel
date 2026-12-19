@@ -32,6 +32,19 @@ std::string dll_key(const std::string& dll) {
     return out;
 }
 
+// Optional trace of the file APIs the title calls through the HLE
+// (SRE_FILE_LOG=1 -> sre-files.log). Off by default: it is for diagnosing
+// virtual-path resolution, not for normal runs.
+void log_file_call(const char* api, const wchar_t* path) {
+    static const bool enabled = std::getenv("SRE_FILE_LOG") != nullptr;
+    if (!enabled) return;
+    if (FILE* f = std::fopen("sre-files.log", "a")) {
+        std::fprintf(f, "%s path=%ls\n", api, path ? path : L"<null>");
+        std::fflush(f);
+        std::fclose(f);
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -596,6 +609,7 @@ __declspec(dllexport) void* hle_CreateFileW(
     void* security, unsigned int disposition, unsigned int flags,
     void* template_file) {
 #ifdef _WIN32
+    log_file_call("CreateFileW", path);
     const std::wstring host =
         path ? sre::files::host_path(path) : std::wstring();
     return ::CreateFileW(host.empty() ? path : host.c_str(), access, share,
@@ -665,6 +679,7 @@ __declspec(dllexport) void* hle_CreateFile2(
 __declspec(dllexport) unsigned int hle_GetFileAttributesW(
     const wchar_t* path) {
 #ifdef _WIN32
+    log_file_call("GetFileAttributesW", path);
     const std::wstring host =
         path ? sre::files::host_path(path) : std::wstring();
     return ::GetFileAttributesW(host.empty() ? path : host.c_str());
@@ -703,6 +718,7 @@ __declspec(dllexport) int hle_GetFileAttributesExW(
 __declspec(dllexport) void* hle_FindFirstFileW(const wchar_t* path,
                                                void* find_data) {
 #ifdef _WIN32
+    log_file_call("FindFirstFileW", path);
     const std::wstring host =
         path ? sre::files::host_path(path) : std::wstring();
     return ::FindFirstFileW(host.empty() ? path : host.c_str(),

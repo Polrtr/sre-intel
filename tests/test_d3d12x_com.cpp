@@ -596,6 +596,22 @@ void test_feature_support_core() {
     dev->lpVtbl->Release(dev);
 }
 
+void test_notimpl_caller_tracking() {
+    ID3D12CommandQueue* q =
+        create_command_queue(D3D12XSoftwareDevice::instance());
+    expect(q != nullptr, "queue created (notimpl tracking)");
+    if (!q) return;
+    const std::size_t before = notimpl_sites_observed();
+    for (int i = 0; i < 3; ++i) {
+        ID3D12Device* device = nullptr;
+        (void)q->lpVtbl->GetDevice(q, IID_ID3D12Device,
+                                  reinterpret_cast<void**>(&device));
+    }
+    expect(notimpl_sites_observed() == before + 1,
+           "a repeated E_NOTIMPL call site is recorded exactly once");
+    q->lpVtbl->Release(q);
+}
+
 } // namespace
 
 int main() {
@@ -614,6 +630,7 @@ int main() {
     test_check_feature_support_enhanced_barriers();
     test_fence();
     test_feature_support_core();
+    test_notimpl_caller_tracking();
 
     if (failures != 0) {
         std::cerr << failures << " d3d12x-com test(s) failed\n";

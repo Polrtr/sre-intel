@@ -10,6 +10,7 @@
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <set>
 #include <vector>
 
 namespace sre {
@@ -21,7 +22,28 @@ namespace {
 
 std::atomic<std::int64_t> g_live_objects{0};
 
+// Every E_NOTIMPL COM call is recorded once per call site. When the title
+// reaches D3D12, sre-d3d12-notimpl.log names exactly which methods it needs
+// (the caller RVA identifies the vtable slot) instead of guessing.
+std::mutex g_notimpl_mutex;
+std::set<std::uintptr_t> g_notimpl_sites;
+
 HRESULT STDMETHODCALLTYPE not_impl() {
+    const auto caller = reinterpret_cast<std::uintptr_t>(
+        __builtin_return_address(0));
+    bool first = false;
+    {
+        std::lock_guard<std::mutex> lock(g_notimpl_mutex);
+        first = g_notimpl_sites.insert(caller).second;
+    }
+    if (first) {
+        std::FILE* f = std::fopen("sre-d3d12-notimpl.log", "a");
+        if (f) {
+            std::fprintf(f, "E_NOTIMPL caller=%p\n",
+                         reinterpret_cast<void*>(caller));
+            std::fclose(f);
+        }
+    }
     return E_NOTIMPL;
 }
 
@@ -1330,6 +1352,11 @@ ID3D12RootSignature* create_root_signature(
 
 std::int64_t live_com_objects() noexcept {
     return g_live_objects.load();
+}
+
+std::size_t notimpl_sites_observed() {
+    std::lock_guard<std::mutex> lock(g_notimpl_mutex);
+    return g_notimpl_sites.size();
 }
 
 } // namespace sre

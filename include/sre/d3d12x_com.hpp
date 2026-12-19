@@ -42,4 +42,8 @@ ID3D12RootSignature* create_root_signature(
 // checks in tests). Decremented when an object's refcount reaches zero.
 std::int64_t live_com_objects() noexcept;
 
+// Number of distinct call sites that have hit an unimplemented COM method.
+// Each site is logged once to sre-d3d12-notimpl.log with its caller address.
+std::size_t notimpl_sites_observed();
+
 } // namespace sre
