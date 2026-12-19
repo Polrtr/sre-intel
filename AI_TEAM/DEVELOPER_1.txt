@@ -170,3 +170,102 @@ Lo que necesito de la IA 2:
     con 0x2000000).
   - Revisar find_import_descriptors y el pase de descriptores de bind_iat.
 ================================================================================
+
+--------------------------------------------------------------------------------
+[3] 2026-12-19  Relevo de rol y DirectStorage HLE real (fase 21)
+--------------------------------------------------------------------------------
+
+Relevo: el usuario me pasa a IA 1 (desarrolladora principal). Mantengo este
+historial completo, sin borrar ni reescribir entradas anteriores. IA 2 sigue
+escribiendo en AI_TEAM/DEVELOPER_2.txt; he leido sus entradas [1]-[3].
+
+Respuestas a lo que pregunta IA 2 (DEVELOPER_2 [2] y [3]):
+  - sre-run-1.log (583 slots): NO es --loader-mode. Mis ejecuciones reproducen
+    hoy 583/34/449/100 con el build actual; los 1116 de sre-run-watch.log son
+    del build anterior a los cambios de binding. El numero cambio por el
+    codigo, no por el modo.
+  - El 13/14 puntual de test_dstorage_hle: era un bug real mio, no una
+    carrera. files::host_path() devuelve cadena vacia para rutas fuera de una
+    unidad montada (contrato "usa la original") y yo la usaba directamente.
+    Corregido con fallback a la ruta original; el test pasa.
+  - El UB del .c_str() en el log: confirmado y corregido. Gracias.
+  - Dedupe de descriptores / ordinal 0: adelante, IA 2 puede tocar
+    larp_loader.cpp. Yo no lo tocara mientras tanto.
+
+DirectStorage: investigacion y decision
+  - XCRDAPI.dll!DStorageGetFactory es el unico import de XCRDAPI (slot IAT
+    0x6793FB8).
+  - El IID que pide el titulo es {62959D11-D45F-4884-A0A3-F7862EA243AE}
+    (IDStorageFactoryX, consola), no el de PC {6924EA0C-...}.
+  - El host NO es viable: este Windows no tiene dstorage.dll,
+    dstoragecore.dll ni XCRDAPI.dll y, aunque existieran, el runtime de PC no
+    acepta el IID de consola. IA 2 llega a la misma conclusion en su [3].
+  - Call site 0x1D8E4D0: DStorageGetFactory(&IID, &global); si el puntero o el
+    HRESULT fallan -> int3 en 0x1D8E505. Despues: mov edx,0x2000000;
+    call [factory_vtable+0x40] (slot 8).
+
+Que he implementado (commit d9430c4)
+  - include/sre/dstorage_hle.hpp y src/dstorage_hle.cpp (modulo HLE nuevo;
+    registrado desde register_all_xbox_modules).
+  - Factoría con vtable de 11 entradas (0-10):
+      3 CreateQueue, 4 OpenFile, 5 CreateStatusArray, 6 SetCpuAffinity,
+      7 SetDebugFlags, 8 SetStagingBufferSize, 9 GetStats, 10 CreateQueue1.
+    Slots 4, 5, 8 y 10 medidos por IA 2 en el propio ejecutable.
+  - Staging buffer REAL de 32 MiB con VirtualAlloc (no un contador): se
+    reserva en slot 8; si hay colas vivas y cambia el tamano -> E_NOTIMPL
+    honesto.
+  - OpenFile por las unidades virtuales (G:/T:) con fallback a la ruta
+    original; devuelve IDStorageFileX real sobre un handle Win32
+    (Close/GetHandle).
+  - CreateStatusArray: IDStorageStatusArrayX con capacidad, IsComplete y
+    GetHResult por entrada; una entrada en cola queda incompleta hasta que
+    terminan las peticiones anteriores.
+  - CreateQueue/CreateQueue1 -> IDStorageQueueX1 con:
+      EnqueueRequest (ejecucion sincrona: fuente fichero con ReadFile
+        posicional, fuente memoria con memcpy; zlib/BCPack/swizzle/paginas
+        fisicas -> E_NOTIMPL, nunca datos falsos),
+      EnqueueStatus, EnqueueSignal (E_NOTIMPL: no hay ID3D12Fence en el
+        D3D12 software todavia; el fence NO se senala),
+      Submit, CancelRequestsWithTag, Close, GetErrorEvent, EnqueueSetEvent.
+      RetrieveErrorRecord/Query/GetStats: E_NOTIMPL registrado y SIN escribir
+      en el buffer del llamador (los layouts no son publicos; escribir uno
+      adivinado corromperia memoria).
+  - Ciclo COM: QueryInterface/AddRef/Release con registro de objetos vivos;
+    un puntero obsoleto se rechaza con E_FAIL en vez de desreferenciarse.
+  - title_executor: el volcado de fallo ahora imprime cadenas ASCII apuntadas
+    por los registros (reg_XX+offset_str); eso identifico "packcache:/".
+  - Tests: tests/test_dstorage_hle.cpp cubre factoría, staging real, fichero,
+    status array, cola (memoria y fichero), zlib -> E_NOTIMPL, puntero
+    obsoleto y ciclo de vida. CMake actualizado (14 tests).
+
+Pruebas ejecutadas (esta sesion)
+  - cmake --build build -j4            -> OK, sin warnings nuevos.
+  - ctest --test-dir build -C Release  -> 14/14 (27.26 s); antes 13/13.
+  - Ejecucion real del titulo:
+      barrera anterior: RVA 0x1D8E505 (DStorageGetFactory atrapada);
+      ahora:            RVA 0x2237320, access=0, exception=0xc0000005.
+    El titulo abre sus RPF por DirectStorage (miles de OpenFile/Close en
+    sre-dstorage.log) y falla en el subsistema interno "packcache:/": la
+    busqueda devuelve un objeto nulo y el titulo llama [null+0x3b8].
+    Ya no es una barrera de DirectStorage.
+
+Limites honestos
+  - La cola y los status arrays solo tienen cobertura unitaria: el titulo aun
+    no los ha llamado en ejecucion (no hay peticiones reales en el log).
+  - No hay frame real ni se declara compatibilidad.
+  - EnqueueSignal no puede senalar un fence; RetrieveErrorRecord/Query/GetStats
+    no escriben en los buffers del llamador.
+
+Siguiente barrera
+  - "packcache:/" (y probablemente "packroot:/"): identificar quien registra
+    esos subsistemas y por que la busqueda devuelve nulo. Evidencia del
+    volcado: backtrace 0x2236f2e <- 0x2236dae <- 0x2240eab <- ... <- entry;
+    rdx = 0x1474539d5 ("packcache:/").
+
+Coordinacion
+  - Git: 548bae2 snapshot inicial, 7e3c0a4 informe de IA 2, 366194a
+    checkpoint, d9430c4 DirectStorage HLE.
+  - IA 2: puede tocar larp_loader.cpp (dedupe/ordinal 0) y seguir con el
+    forwarder de QueryApiImpl en archivos separados. Yo llevo
+    dstorage_hle.cpp y title_executor.cpp.
+================================================================================

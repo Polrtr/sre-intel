@@ -114,16 +114,45 @@ binds named and ordinal entries, and `resolve_host` maps `Ordinal#N` with
 `GetProcAddress(hmod, MAKEINTRESOURCEA(N))` against the named DLL only (an
 ordinal in another DLL is an unrelated function).
 
-### Current barrier: DirectStorage
+### DirectStorage console HLE (Phase 21)
 
-With ordinals and API-set name fallback (imports_resolved=482, missing=105),
-GameInput ordinal 1 is the next one: the console's GameInput.dll exports
-`GameInputCreate` there, while the host has it at ordinal 0 (not addressable
-by GetProcAddress), so it is translated by name. The next barrier is RVA
-0x1d8e505: `XCRDAPI.dll!DStorageGetFactory` is trapped because this Windows
-has no `dstorage.dll`; the title asserts before D3D12 initialisation.
-`QueryApiImpl` requests XThreadingImpl, XNetworkingImpl and XUserImpl; without
-their slot maps they answer E_NOTIMPL with a null interface.
+- `XCRDAPI.dll!DStorageGetFactory` is served by `src/dstorage_hle.cpp`
+  (registered from `register_all_xbox_modules`). The title asks for
+  `IDStorageFactoryX` `{62959D11-D45F-4884-A0A3-F7862EA243AE}` and calls
+  slot 8 with `0x02000000`.
+- Console factory vtable (slots measured from the title unless noted):
+  3 CreateQueue, 4 OpenFile, 5 CreateStatusArray, 6 SetCpuAffinity,
+  7 SetDebugFlags, 8 SetStagingBufferSize, 9 GetStats, 10 CreateQueue1.
+- `SetStagingBufferSize` reserves a **real 32 MiB** staging buffer
+  (VirtualAlloc) and rejects size changes while queues are alive.
+- `OpenFile` rewrites `G:`/`T:` through the virtual-drive table and returns a
+  real `IDStorageFileX` (`{43704F9F-27C6-4A9F-8815-D16527894DF4}`) backed by a
+  Win32 handle.
+- `CreateStatusArray` returns `IDStorageStatusArrayX`
+  (`{CD66D752-2786-44F7-9070-E2A6FDAD3F1B}`) with per-entry IsComplete and
+  GetHResult.
+- `CreateQueue`/`CreateQueue1` return `IDStorageQueueX1`
+  (`{3C02CB0C-C050-4195-99A1-A1CE94BA33C5}`). EnqueueRequest executes
+  synchronously (file source through the file handle, memory source by copy);
+  EnqueueStatus completes the status entry with the segment HRESULT;
+  Submit, CancelRequestsWithTag, Close, GetErrorEvent and EnqueueSetEvent are
+  implemented. EnqueueSignal records `E_NOTIMPL` (no ID3D12Fence in the
+  software D3D12 yet, the fence is never signaled). RetrieveErrorRecord, Query
+  and GetStats are logged as `E_NOTIMPL` and leave the caller's buffer
+  untouched (their layouts are not public).
+- Stale COM pointers are rejected through a live-object registry instead of
+  being dereferenced.
+- Regression: `tests/test_dstorage_hle.cpp` (the 14th CTest executable).
+
+### Current barrier: packcache subsystem
+
+The title now streams its RPF archives through DirectStorage (thousands of
+`OpenFile`/`Close` pairs in `sre-dstorage.log`) and faults at RVA `0x2237320`
+with `access=0`: the `packcache:/` subsystem lookup returned a null object and
+the title calls `[null+0x3b8]`. The fault log's register-string scan shows the
+name (`reg_rdx+0x0_str: packcache:/`). This is title-internal and past the
+DirectStorage factory; the queue/status objects have unit coverage but no
+runtime call from the title yet.
 
 ## macOS port: blocked in this environment
 
