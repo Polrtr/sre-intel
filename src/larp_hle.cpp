@@ -1,6 +1,7 @@
 #include "sre/larp_hle.hpp"
 #include "sre/alloc_tracker.hpp"
 #include "sre/d3d12x_com.hpp"
+#include "sre/dstorage_hle.hpp"
 #include "sre/larp_loader.hpp"
 #include "sre/memory_guard.hpp"
 #include "sre/title_executor.hpp"
@@ -1336,6 +1337,9 @@ void register_all_xbox_modules() {
             {"D3D12SerializeRootSignature", reinterpret_cast<std::uint64_t>(&d3d12xs_serialize_root_signature)},
         },
     });
+
+    // XCRDAPI.dll - Xbox DirectStorage (console factory ABI)
+    register_dstorage_module();
 
     // kernel32.dll - declared as extern "C" stubs above
     register_xbox_module(XboxModule{

@@ -181,6 +181,46 @@ void log_stack_strings(std::FILE* f, std::uint64_t rsp, std::size_t span) {
     }
 }
 
+// ASCII strings pointed to by the faulting registers: a missing subsystem is
+// often named by a string argument (e.g. rdx) that never reaches the stack.
+void log_register_strings(std::FILE* f, const CONTEXT* ctx) {
+    const struct {
+        const char* name;
+        std::uint64_t value;
+    } regs[] = {
+        {"rax", ctx->Rax}, {"rbx", ctx->Rbx}, {"rcx", ctx->Rcx},
+        {"rdx", ctx->Rdx}, {"rsi", ctx->Rsi}, {"rdi", ctx->Rdi},
+        {"rbp", ctx->Rbp}, {"r8", ctx->R8},   {"r9", ctx->R9},
+        {"r10", ctx->R10}, {"r11", ctx->R11}, {"r12", ctx->R12},
+        {"r13", ctx->R13}, {"r14", ctx->R14}, {"r15", ctx->R15},
+    };
+    for (const auto& r : regs) {
+        if (r.value == 0) continue;
+        char buffer[256] = {};
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(),
+                               reinterpret_cast<LPCVOID>(r.value), buffer,
+                               sizeof(buffer) - 1, &got) ||
+            got < 4) {
+            continue;
+        }
+        // Every printable run in the window: related names (URI schemes,
+        // subsystem names) are often stored next to each other.
+        std::size_t i = 0;
+        int shown = 0;
+        while (i < got && shown < 4) {
+            std::size_t j = i;
+            while (j < got && buffer[j] >= 32 && buffer[j] <= 126) ++j;
+            if (j - i >= 6) {
+                std::fprintf(f, "reg_%s+0x%zx_str: %.*s\n", r.name, i,
+                             static_cast<int>(j - i), buffer + i);
+                ++shown;
+            }
+            i = j + 1;
+        }
+    }
+}
+
 // Memory region state at `addr`, for the fault log.
 std::string region_of(std::uint64_t addr) {
     if (addr == 0) return "none";
@@ -316,6 +356,7 @@ void log_fault_context(const EXCEPTION_RECORD* rec, const CONTEXT* ctx) {
         std::fprintf(f, "access_region: %s\n",
                      region_of(access).c_str());
         std::fprintf(f, "rax_region: %s\n", region_of(ctx->Rax).c_str());
+        log_register_strings(f, ctx);
         log_stack_strings(f, ctx->Rsp, 0x8000);
         // Code bytes around the faulting instruction: shows whether a runtime
         // patch (the TLS redirect) is still in place where the CPU faulted.

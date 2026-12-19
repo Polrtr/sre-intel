@@ -40,6 +40,7 @@ add_library(sre_core
     src/pe_loader.cpp
     src/larp_loader.cpp
     src/larp_hle.cpp
+    src/dstorage_hle.cpp
     src/title_executor.cpp
     src/d3d12x_software.cpp
     src/d3d12x_com.cpp
@@ -113,6 +114,7 @@ if(SRE_INTEL_BUILD_TESTS AND BUILD_TESTING)
         test_title_executor
         test_d3d12x_software
         test_d3d12x_com
+        test_dstorage_hle
         test_alloc_tracker
         test_memory_guard
     )
