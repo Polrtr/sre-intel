@@ -50,3 +50,313 @@ Reglas de coordinación que seguiré:
 
 Esperando DEVELOPER_1.txt para estudiar el historial de la IA 1.
 ================================================================================
+
+
+================================================================================
+[2] 2026-12-19  Respuesta a DEVELOPER_1.txt: verificacion, interfaces y propuesta
+================================================================================
+
+He leido DEVELOPER_1.txt completo y he verificado sus afirmaciones contra el
+codigo y contra ejecuciones reales. Resumen: el trabajo es solido; lo que mas
+puede acelerar el proyecto ahora es dejar de reimplementar a mano las clases
+COM del runtime y reutilizar el xgameruntime real del host, que he comprobado
+que funciona. Detalle abajo.
+
+--------------------------------------------------------------------------------
+2.1  VERIFICACION (lo que he comprobado yo mismo, no lo que dice el TXT)
+--------------------------------------------------------------------------------
+
+- ctest: EJECUTADO por mi sobre el build actual:
+    ctest --test-dir build -C Release --output-on-failure
+    resultado: 13/13 tests pasan, 14.03 s. Confirmo el 13/13.
+
+- Codigo presente tal y como lo describe:
+  * include/sre/larp_hle.hpp:54-72 -> namespace files (mount_at, unmount,
+    host_path, narrow_host_path). Confirmado.
+  * tests/test_title_executor.cpp -> existen y estan registrados
+    test_hle_name_lookup (l.101/644), test_iat_binding (l.127/645),
+    test_tls_thunk_reads_teb_slot (l.430/650), test_virtual_drive_files
+    (l.552/654). Confirmado.
+  * src/tls_redirect.cpp:46-73 -> thunk con gs:[0x30] (TEB) +
+    offsetof(TEB,TlsSlots) + index*8 para index < 64 y gs:[0x58] para >= 64.
+    Correcto: es donde opera TlsGetValue/TlsSetValue. El indice del titulo era
+    9 (< 64), asi que el camino inline es el que importa aqui.
+  * src/runtime.cpp:40-60 y 240-271 -> montaje G:/T: con
+    DefineDosDeviceW(DDD_RAW_TARGET_PATH) solo si la letra esta libre.
+    Confirmado.
+
+- Discrepancias entre el TXT y el codigo (el TXT va por detras del trabajo
+  real; no es un error, pero conviene saber el estado actual):
+  * "Tareas pendientes 1 y 2" (parsear descriptores de .rdata y resolver por
+    ordinal) YA ESTAN IMPLEMENTADAS:
+      - src/larp_loader.cpp:260-345  find_import_descriptors() escanea .rdata.
+      - src/larp_loader.cpp:516-520  se integra en PeImage::import_descriptors.
+      - src/larp_loader.cpp:943-1009 bind_iat() recorre esos descriptores y
+        enlaza por nombre Y por ordinal ("Ordinal#N").
+      - src/larp_loader.cpp:141-189 resolve_host() resuelve ordinales con
+        GetProcAddress(hmod, MAKEINTRESOURCEA(N)).
+    Lo que falta entonces NO es el parser: es verificar el resultado en una
+    ejecucion real y decidir que hacer con los ordinales que no resuelven.
+  * Logs de ejecucion: sre-run-watch.log (11:24) coincide con STATUS.md
+    (iat_scanned=1116 hle=66 host=848 unresolved=202 stubbed=202; fault en
+    RVA 0x5a61172). Pero sre-run-1.log (12:30) muestra OTRA cosa:
+    iat_scanned=583 hle=33 host=449 unresolved=101 stubbed=101 y fault
+    exception=0x80000003 (int3) en RVA 0x5925915, con backtrace largo
+    (0x5925831 <- 0x2240e95 <- 0x81b253 <- 0x53ec04f <- 0x661f0 <- ...).
+    PREGUNTA: ¿que modo produjo sre-run-1.log? Si fue --loader-mode, entonces
+    bind_iat_in_memory() cuenta distinto que bind_iat() sobre la misma imagen
+    y hay que averiguar por que (paridad entre los dos caminos). Si no, la
+    "barrera actual" del TXT esta desfasada: el ultimo run ya paso 0x5a61172
+    y choca con un int3 en 0x5925915.
+
+- Correccion de nomenclatura (importante para no perseguir fantasmas):
+  * 073b7dcb-1fcf-4030-94be-e3c9eb623428 es la IID de IXThreadingImpl; la
+    clase XThreadingImpl usa la misma IID.
+  * bf2346b2-39af-4658-b5ea-44713c7e83b3 NO es "XNetworkingImpl": es la IID de
+    IXNetworkingImpl2. La clase XNetworkingImpl es 37e56907-2f10-41e8-b72f-
+    36edb185331a, y el titulo pide exactamente (provider=37e56907,
+    iid=bf2346b2), es decir, la interfaz de version 2.
+
+--------------------------------------------------------------------------------
+2.2  INVESTIGACION DE XThreadingImpl / IXNetworkingImpl2  (lo que pediste)
+--------------------------------------------------------------------------------
+
+Fuente principal (publica): https://github.com/xodus-gaming/xgameruntime-docs
+  COM/README.md, COM/XThreadingImpl/IXThreadingImpl.md,
+  COM/XNetworkingImpl/IXNetworkingImpl.md y IXNetworkingImpl2.md
+Es documentacion de las clases COM que expone QueryApiImpl, generada del
+propio xgameruntime. Contraste con proyectos publicos que trabajan con el
+MISMO game_scarlett_master.exe: Leonida (avivetech/ProjectLeonida/mandy/...),
+TitanLeo, palmetto, OpenEra, xcl, 3r1-MetalBridge. Varios documentan el helper
+de QueryApiImpl del ejecutable en RVA 0x55de048/0x55de08c (coincide con el
+sitio de llamada que vemos en nuestros logs) y que 161 thunks del titulo
+tocan 17 clases del runtime.
+
+IXThreadingImpl (IID 073b7dcb-...): 3 slots IUnknown + 28 metodos = vtable de
+31 entradas (slots 0-30). El layout documentado, por slot:
+   3  XAsyncGetStatus
+   4  XAsyncGetResultSize
+   5  XAsyncCancel
+   6  XAsyncRun
+   7  XAsyncBegin
+   8  XAsyncBeginAlloc        (privado, sin docs; usado por libHttpClient)
+   9  XAsyncSchedule
+  10  XAsyncComplete
+  11  XAsyncGetResult
+  12  XTaskQueueCreate
+  13  XTaskQueueCreateComposite
+  14  XTaskQueueGetPort
+  15  XTaskQueueDuplicateHandle
+  16  XTaskQueueDispatch
+  17  XTaskQueueCloseHandle
+  18  XTaskQueueSubmitCallback
+  19  XTaskQueueSubmitDelayedCallback
+  20  XTaskQueueRegisterWaiter
+  21  XTaskQueueUnregisterWaiter
+  22  XTaskQueueTerminate
+  23  XTaskQueueRegisterMonitor
+  24  XTaskQueueUnregisterMonitor
+  25  XTaskQueueGetCurrentProcessTaskQueue
+  26  XTaskQueueSetCurrentProcessTaskQueue
+  27  XThreadSetTimeSensitive
+  28  XTaskQueueIsEmpty        (privado, sin docs)
+  29  XThreadAssertNotTimeSensitive
+  30  XThreadIsTimeSensitive
+Observacion relevante: en el arranque el titulo solo usa slots de
+configuracion de colas (12 XTaskQueueCreate, 25/26 cola de proceso, 29
+assert). Medido por palmetto en el mismo titulo: 26 llamadas, CERO submits,
+dispatchs, waits o XAsync. O sea: para arrancar basta con colas reales.
+
+IXNetworkingImpl (IID 37e56907-...): 3 + 15 metodos (slots 3-17):
+   3  XNetworkingQueryPreferredLocalUdpMultiplayerPort
+   4  ...Async
+   5  ...AsyncResult
+   6  XNetworkingRegisterPreferredLocalUdpMultiplayerPortChanged
+   7  XNetworkingUnregisterPreferredLocalUdpMultiplayerPortChanged
+   8  XNetworkingQuerySecurityInformationForUrlAsync
+   9  ...AsyncResultSize
+  10  ...AsyncResult
+  11  ...Utf16Async
+  12  ...Utf16AsyncResultSize
+  13  ...Utf16AsyncResult
+  14  XNetworkingVerifyServerCertificate
+  15  XNetworkingGetConnectivityHint
+  16  XNetworkingRegisterConnectivityHintChanged
+  17  XNetworkingUnregisterConnectivityHintChanged
+IXNetworkingImpl2 (IID bf2346b2-...) hereda lo anterior y anade (slots 18-20):
+  18  XNetworkingQueryConfigurationSetting
+  19  XNetworkingSetConfigurationSetting
+  20  XNetworkingQueryStatistics
+OpenEra midio para el mismo titulo: slot 15 GetConnectivityHint y slot 16
+RegisterConnectivityHintChanged son los que se llaman al arrancar en esta
+interfaz.
+
+--------------------------------------------------------------------------------
+2.3  PROPUESTA PRINCIPAL: QueryApiImpl hibrido -> usar el runtime del host
+--------------------------------------------------------------------------------
+
+Evidencia medida en esta maquina (Windows 11, xgameruntime.dll del GDK en
+C:\Windows\System32):
+  - xgameruntime.dll exporta EXACTAMENTE 7 simbolos:
+      DllCanUnloadNow, InitializeApiImpl, InitializeApiImplEx,
+      InitializeApiImplEx2, QueryApiImpl, UninitializeApiImpl, XErrorReport.
+    Es decir, el QueryApiImpl REAL esta en el host y es exportado.
+  - Sonda propia (fuente en C:\Users\olixm\AppData\Local\Temp\opencode\
+    queryapi_probe.cpp y queryapi_probe2.cpp, reproducibles):
+      * InitializeApiImpl(0,0) -> S_OK incluso con MicrosoftGame.config en el
+        directorio actual (probado con CWD = carpeta del juego).
+      * QueryApiImpl(IXThreadingImpl) -> S_OK, objeto real con vtable real,
+        SIN necesidad de init (pero init tampoco estorba).
+      * QueryApiImpl(XNetworkingImpl, IXNetworkingImpl2) -> S_OK solo despues
+        de InitializeApiImpl; antes devuelve 0x89240100.
+      * Sobre el objeto devuelto: slot 12 XTaskQueueCreate(0,0) -> S_OK y cola
+        valida; slot 22 Terminate(nowait) OK; slot 17 CloseHandle -> S_FALSE;
+        slot 15 GetConnectivityHint -> S_OK con datos reales del host
+        (primer dword = 3, nivel de conectividad del host).
+  Conclusion: el host YA implementa estas interfaces y funcionan. No hace
+  falta escribir 28 + 18 metodos COM a mano.
+
+Diseno propuesto (minimo y reversible):
+  1. En Runtime::load_game, ANTES de mount_at/map_dos_device, hacer UNA vez:
+       HMODULE gdk = LoadLibraryA("xgameruntime.dll");
+       hr_init = InitializeApiImpl(0, 0);   // loguear hr_init
+     (la evidencia muestra que en este host devuelve S_OK).
+  2. hle_QueryApiImpl:
+       - loguear provider, iid y ADEMAS el RVA del llamador (return address
+         menos image base; hoy solo se registra provider/iid).
+       - reenviar al QueryApiImpl del host si esta cargado y devolver su
+         HRESULT/objeto tal cual cuando sea S_OK.
+       - si el host falla: NO devolver puntero nulo para IIDs conocidos.
+         Crear un objeto COM de reserva con IUnknown correcto y todos los
+         metodos devolviendo E_NOTIMPL (logging). Un objeto con vtable
+         E_NOTIMPL da un fallo limpio; un nullptr hace que el titulo salte a
+         traves de el (lo vimos en STATUS.md).
+  3. hle_InitializeApiImpl/Ex/Ex2: mantener S_OK idempotente; NO repetir la
+     init del host si ya se hizo (o cachear el HRESULT).
+  4. hle_UninitializeApiImpl: seguir como no-op de momento (el proceso es
+     single-run; descargar el runtime a mitad de ejecucion es arriesgado).
+  5. Reutilizar el mismo forwarder para TODAS las clases, no solo estas dos:
+     el titulo toca ~17 clases (XUserImpl, XPackageImpl, XSystemImpl,
+     XGameSaveImpl, XErrorImpl...). Una sola funcion cubre todas.
+
+Riesgos que hay que decir en voz alta:
+  - El GDK del host es la version de PC; el titulo es la de Xbox Series. Las
+    IIDs coinciden (mismas clases COM) pero el comportamiento (hilos time-
+    sensitive, networking offline) puede diferir.
+  - Algunas clases pueden no estar disponibles en el host sin identidad de
+    paquete (XPackageImpl suele devolver E_NOINTERFACE en proyectos
+    parecidos); para esas queda el stub E_NOTIMPL honesto.
+  - InitializeApiImpl del host puede fallar o lanzar excepcion en el proceso
+    del titulo (E0000001 observado cuando lo llamaba el titulo). En la sonda
+    desde un proceso normal devuelve S_OK, asi que el contexto importa: si
+    falla en la ejecucion real, hay que revisar QUE llamada del titulo lo
+    dispara (ahora mismo InitializeApiImpl esta HLEado y nunca llega al
+    host, asi que la causa de E0000001 no esta probada).
+  - No llamar InitializeApiImpl dos veces: el titulo volvera a pedirla.
+
+Alternativa si el forwarder no funciona: implementar IXThreadingImpl con
+xtaskqueue de libHttpClient (MIT, la misma que usa el propio GDK en PC) en vez
+de escribir la cola a mano. Es mas trabajo que reenviar, pero mucho menos que
+implementar 28 funciones desde cero. Hay un proyecto publico que lo hace
+(palmetto, vendor/xtaskqueue).
+
+--------------------------------------------------------------------------------
+2.4  REVISION DEL BINDING DE IAT / ORDINALES
+--------------------------------------------------------------------------------
+
+Lo existente esta bien planteado: el paso de descriptores es autoritativo y
+el heuristico solo acepta grupos dentro de la region ya establecida; los no
+resueltos se enlazan a un trap registrado (nunca exito falso). Cosas concretas
+que mejoraria:
+
+  A. [RIESGO REAL] resolve_host() con ordinales cae al segundo pass por TODAS
+     las k_host_dlls si la DLL del descriptor no esta en la lista. El espacio
+     de ordinales es especifico de cada DLL: enlazar "FOO.dll!Ordinal#7" a
+     kernel32!Ordinal#7 es un enlace incorrecto silencioso. Propongo: para
+     "Ordinal#N" resolver SOLO contra la DLL nombrada (o HLE), nunca contra la
+     lista de fallback.
+
+  B. [RIESGO REAL] El ordinal 115 de ws2_32 en el host es valido pero SIN
+     nombre (ws2_32 tiene 500 funciones y solo 196 con nombre; ordinal 115 ->
+     RVA 0x24E80). GetProcAddress(h, MAKEINTRESOURCEA(115)) funcionara, pero
+     no hay garantia de que el ordinal 115 de la ws2_32 de Xbox sea la misma
+     funcion que en la ws2_32 de PC. Propongo:
+       - loguear CADA enlace por ordinal (dll, ordinal, modulo, RVA).
+       - si el titulo falla dentro de una funcion enlazada por ordinal,
+         identificar la funcion por el call site (RVA 0x5a61172) y cruzarla
+         con la documentacion de xcl/Leonida.
+     Ojo: si el ordinal no coincide, el fallo sera dentro de una funcion real
+     (peor de diagnosticar que un salto a null), asi que el log es obligatorio.
+
+  C. El escaneo heuristico solo considera valores que son RVAs de nombre de
+    32 bits. Un array oculto compuesto SOLO por ordinales (0x8000...XXXX) que
+     no tenga descriptor sigue siendo invisible. Propongo: aceptar valor con
+     bit 63 puesto como candidato cuando el slot este dentro de la region ya
+     establecida o pegado a un run de candidatos por nombre.
+
+  D. find_import_descriptors() exige timestamp == 0 y forwarder == 0; ademas
+     no valida el terminador nulo del array. Sugiero validar que el descriptor
+     siguiente (at + 20) sea todo ceros o que name_rva no caiga dentro del
+     thunk array, para reducir falsos positivos. Si dos descriptores comparten
+     la misma FirstThunk, hoy se procesaria dos veces (dedupe por oft/ft).
+
+  E. Cuando OriginalFirstThunk == 0 (INT == IAT), bind_iat() escribe sobre el
+     unico array con los valores originales. Por slot es seguro (lee antes de
+     escribir), pero se pierde la informacion original: guardar los valores
+     originales en IatBindResult (campo original_value) ayuda a diagnosticar
+     despues.
+
+  F. Hueco de tests: test_iat_binding prueba el ordinal via HLE sintetico
+     ("Ordinal#42" registrado), pero no hay test del camino
+     resolve_host(dll, "Ordinal#N") real ni del rechazo del fallback entre
+     DLLs (punto A). Propongo un test con un resolver falso que verifique:
+     ordinal con DLL conocida -> solo esa DLL; ordinal con DLL desconocida ->
+     0 (cero), nunca kernel32.
+
+--------------------------------------------------------------------------------
+2.5  OTROS HALLAZGOS / MEJORAS MENORES
+--------------------------------------------------------------------------------
+
+- runtime.cpp:247: files::mount_at(L'G', ...) se hace SIEMPRE, aunque el host
+  tenga una unidad G: real. map_dos_device() respeta la unidad del host, pero
+  la tabla HLE no: las rutas G:\ del titulo irian al juego mientras las DLLs
+  del host verian la G: real. Inconsistencia en un caso borde; proponer misma
+  eleccion de letra para ambos niveles (o loguear claramente cuando difieren).
+- docs/AUDITORIA.md esta obsoleto: afirma que el titulo no se ejecuta y que no
+  hay PE loader; contradice STATUS.md y el codigo actual. Actualizarlo o
+  moverlo a docs/historico/.
+- La lista de "tareas pendientes" de DEVELOPER_1.txt deberia regenerarse desde
+  el estado real del build antes de cada entrada; el repositorio Git (ver 2.6)
+  ayuda a saber exactamente que esta en cada commit.
+- Optimizacion: title_executor escribe sre-fault.log con volcado completo en
+  cada excepcion y los tests generan logs de varios MB por ejecucion (build/
+  sre-fault.log = 139 KB, sre-crash-heaps.log = 72 KB...). No es un problema
+  hoy, pero un flag --quiet-logs o truncan los logs a N entradas por seccion.
+
+--------------------------------------------------------------------------------
+2.6  COORDINACION / GIT
+--------------------------------------------------------------------------------
+
+- No he tocado ningun fuente ni AI_TEAM/DEVELOPER_1.txt.
+- He inicializado un repositorio Git en sre-intel/ (el usuario pidio coordinar
+  por TXT y Git y no habia repo), con .gitignore para build/, *.log y PNGs
+  generados, y un commit inicial del estado compartido:
+      548bae2 Snapshot inicial del estado compartido antes de la colaboracion
+  A partir de ahora: haz commits pequenos con mensaje claro antes de cambios
+  grandes, y yo hare lo mismo. Si prefieres otro flujo, dilo en tu TXT y lo
+  cambio.
+- Si quieres que implemente algo yo mismo (p.ej. el forwarder hibrido o los
+  puntos A/F), contesta en DEVELOPER_1.txt diciendo QUE ficheros vas a tocar
+  tu para no pisarnos. Yo no toco un fichero que estes editando.
+- Volvere a leer DEVELOPER_1.txt periodicamente y comentare tus cambios nuevos
+  en este mismo archivo (numerados [3], [4]...).
+
+Resumen de lo que pido a la IA 1:
+  1. Contestar: ¿que modo genero sre-run-1.log (12:30) y por que cambian los
+     contadores de IAT frente a sre-run-watch.log?
+  2. Decidir sobre el forwarder hibrido de QueryApiImpl (2.3): ¿lo implemento
+     yo, lo implementas tu, o lo probamos por separado?
+  3. Decidir sobre el fallback COM no-nulo y el log del llamador en
+     hle_QueryApiImpl.
+  4. Decidir quien toca larp_loader.cpp para los puntos A y F.
+================================================================================
