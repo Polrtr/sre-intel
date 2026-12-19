@@ -320,7 +320,10 @@ std::vector<ImportDescriptor> find_import_descriptors(const PeImage& image) {
     // hint/name entry with a printable symbol name.
     const auto plausible_thunk = [&image, &mapped](std::uint64_t v) {
         if (v == 0) return false;
-        if ((v >> 63) != 0) return true; // ordinal
+        if ((v >> 63) != 0) {
+            // IMAGE_ORDINAL_FLAG64 | ordinal: ordinal 0 is not a valid import.
+            return (v & 0xFFFF) != 0;
+        }
         const std::uint32_t name_rva = static_cast<std::uint32_t>(v);
         if (!mapped(name_rva, 3)) return false;
         const char* p =
@@ -374,13 +377,23 @@ std::vector<ImportDescriptor> find_import_descriptors(const PeImage& image) {
             }
             if (!list_ok) continue;
 
+            // Skip the whole record even when it is a duplicate, so the scan
+            // does not re-read it at every 4-byte offset.
+            at += k_descriptor - 4; // the loop's +=4 lands after the record
+            const bool duplicate =
+                std::any_of(out.begin(), out.end(),
+                            [oft, ft](const ImportDescriptor& e) {
+                                return e.original_thunk_rva == oft &&
+                                       e.first_thunk_rva == ft;
+                            });
+            if (duplicate) continue;
+
             ImportDescriptor d;
             d.dll = dll;
             d.original_thunk_rva = oft;
             d.first_thunk_rva = ft;
             out.push_back(std::move(d));
             if (out.size() >= k_max_descriptors) return out;
-            at += k_descriptor - 4; // the loop's +=4 lands after the record
         }
     }
     return out;
@@ -997,10 +1010,11 @@ Result bind_iat(PeImage& image, const ImportResolver& resolver,
     const auto log_binding = [blog](const std::string& dll,
                                     const IatBinding& b) {
         if (!blog) return;
-        std::fprintf(blog, "%s!%s slot=0x%x -> %s 0x%llx\n",
+        std::fprintf(blog, "%s!%s slot=0x%x -> %s 0x%llx (orig 0x%llx)\n",
                      dll.empty() ? "?" : dll.c_str(), b.name.c_str(),
                      b.slot_rva, b.resolved ? "resolved" : "UNRESOLVED",
-                     static_cast<unsigned long long>(b.address));
+                     static_cast<unsigned long long>(b.address),
+                     static_cast<unsigned long long>(b.original_value));
         std::fflush(blog);
     };
 
@@ -1008,7 +1022,15 @@ Result bind_iat(PeImage& image, const ImportResolver& resolver,
     // gives the DLL of every thunk list and resolves ordinal imports, which
     // carry no symbol name (IMAGE_ORDINAL_FLAG64 | ordinal).
     std::vector<std::uint32_t> descriptor_slots;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> descriptor_pairs;
     for (const ImportDescriptor& d : image.import_descriptors) {
+        const std::pair<std::uint32_t, std::uint32_t> pair{
+            d.original_thunk_rva, d.first_thunk_rva};
+        if (std::find(descriptor_pairs.begin(), descriptor_pairs.end(), pair) !=
+            descriptor_pairs.end()) {
+            continue; // duplicate descriptor: these slots are already bound
+        }
+        descriptor_pairs.push_back(pair);
         const std::uint32_t int_rva =
             d.original_thunk_rva != 0 ? d.original_thunk_rva
                                       : d.first_thunk_rva;
@@ -1017,8 +1039,13 @@ Result bind_iat(PeImage& image, const ImportResolver& resolver,
                 static_cast<std::uint64_t>(int_rva) + i * 8ull;
             const std::uint64_t iat_at =
                 static_cast<std::uint64_t>(d.first_thunk_rva) + i * 8ull;
+            // Both arrays must be readable image bytes inside a mapped
+            // section: a descriptor is untrusted input.
             if (int_at + 8 > image.image_memory.size() ||
-                iat_at + 8 > image.image_memory.size()) {
+                iat_at + 8 > image.image_memory.size() ||
+                int_at > 0xFFFFFFFFull || iat_at > 0xFFFFFFFFull ||
+                !rva_mapped(image, static_cast<std::uint32_t>(int_at)) ||
+                !rva_mapped(image, static_cast<std::uint32_t>(iat_at))) {
                 break;
             }
             const std::uint64_t v =
@@ -1027,8 +1054,9 @@ Result bind_iat(PeImage& image, const ImportResolver& resolver,
             std::string name;
             std::uint32_t name_rva = 0;
             if ((v >> 63) != 0) {
-                name = "Ordinal#" +
-                       std::to_string(static_cast<unsigned>(v & 0xFFFF));
+                const unsigned ordinal = static_cast<unsigned>(v & 0xFFFF);
+                if (ordinal == 0) break; // not a valid import ordinal
+                name = "Ordinal#" + std::to_string(ordinal);
             } else {
                 name_rva = static_cast<std::uint32_t>(v);
                 name = symbol_name_at(image, name_rva);
@@ -1043,6 +1071,8 @@ Result bind_iat(PeImage& image, const ImportResolver& resolver,
             binding.slot_rva = static_cast<std::uint32_t>(iat_at);
             binding.name_rva = name_rva;
             binding.name = name;
+            binding.original_value =
+                read_le<std::uint64_t>(image.image_memory.data() + iat_at);
             binding.resolved = static_cast<bool>(res);
             binding.provenance = res.provenance;
             binding.address = res.address;
@@ -1201,6 +1231,8 @@ Result bind_iat(PeImage& image, const ImportResolver& resolver,
             binding.slot_rva = r.c.slot_rva;
             binding.name_rva = r.c.name_rva;
             binding.name = r.name;
+            binding.original_value = read_le<std::uint64_t>(
+                image.image_memory.data() + r.c.slot_rva);
             binding.resolved = static_cast<bool>(r.res);
             binding.provenance = r.res.provenance;
             binding.address = r.res.address;

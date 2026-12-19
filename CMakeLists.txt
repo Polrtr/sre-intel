@@ -111,6 +111,7 @@ if(SRE_INTEL_BUILD_TESTS AND BUILD_TESTING)
         test_memory
         test_single_frame
         test_pe_loader
+        test_loader_binding
         test_title_executor
         test_d3d12x_software
         test_d3d12x_com

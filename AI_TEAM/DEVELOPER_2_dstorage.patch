@@ -1,0 +1,301 @@
+diff --git a/src/dstorage_hle.cpp b/C:/Users/olixm/AppData/Local/Temp/opencode/dstorage_hle_fixed.cpp
+index a49909b..2ef7240 100644
+--- a/src/dstorage_hle.cpp
++++ b/C:/Users/olixm/AppData/Local/Temp/opencode/dstorage_hle_fixed.cpp
+@@ -56,6 +56,10 @@ constexpr std::int32_t k_e_invalidarg =
+     static_cast<std::int32_t>(0x80070057u);
+ constexpr std::int32_t k_e_outofmemory =
+     static_cast<std::int32_t>(0x8007000Eu);
++constexpr std::int32_t k_e_pending = static_cast<std::int32_t>(0x8000000Au);
++// Upper bound for the staging buffer: 256 MiB is far above the title's
++// measured 32 MiB and stops a bogus size from committing gigabytes.
++constexpr std::uint32_t k_max_staging_size = 256u * 1024u * 1024u;
+ 
+ const std::uint8_t k_iunknown_iid[16] = {0, 0, 0, 0, 0, 0, 0, 0,
+                                         0xC0, 0, 0, 0, 0, 0, 0, 0x46};
+@@ -187,12 +191,14 @@ struct FileObject {
+     const std::uint64_t* vtable;
+     std::atomic<std::uint32_t> refs;
+     HANDLE handle;
++    std::mutex handle_mutex; // guards handle: Close vs queue I/O
+ };
+ 
+ std::int32_t file_query_interface(FileObject* self, const void* riid,
+                                   void** out) {
+     if (!out) return k_e_invalidarg;
+     *out = nullptr;
++    if (!riid) return k_e_invalidarg;
+     if (iid_equals(riid, k_dstorage_file_iid) ||
+         iid_equals(riid, k_iunknown_iid)) {
+         self->refs.fetch_add(1);
+@@ -226,6 +232,7 @@ std::uint32_t file_release(FileObject* self) {
+ 
+ void file_close(FileObject* self) {
+ #ifdef _WIN32
++    std::lock_guard<std::mutex> lock(self->handle_mutex);
+     if (self->handle) {
+         CloseHandle(self->handle);
+         self->handle = nullptr;
+@@ -235,6 +242,7 @@ void file_close(FileObject* self) {
+ }
+ 
+ HANDLE file_get_handle(FileObject* self) {
++    std::lock_guard<std::mutex> lock(self->handle_mutex);
+     return self->handle;
+ }
+ 
+@@ -263,6 +271,7 @@ std::int32_t status_array_query_interface(StatusArrayObject* self,
+                                           const void* riid, void** out) {
+     if (!out) return k_e_invalidarg;
+     *out = nullptr;
++    if (!riid) return k_e_invalidarg;
+     if (iid_equals(riid, k_dstorage_status_array_iid) ||
+         iid_equals(riid, k_status_array_pc_iid) ||
+         iid_equals(riid, k_iunknown_iid)) {
+@@ -304,6 +313,9 @@ std::int32_t status_array_get_hresult(StatusArrayObject* self,
+     if (!self) return k_e_invalidarg;
+     std::lock_guard<std::mutex> lock(self->mutex);
+     if (index >= self->capacity) return k_e_invalidarg;
++    // dstorage.h: while the requests have not completed the result is
++    // E_PENDING, never S_OK.
++    if (!self->complete[index]) return k_e_pending;
+     return self->results[index];
+ }
+ 
+@@ -389,32 +401,49 @@ std::int32_t execute_request(const ConsoleRequest& r) {
+     }
+ #ifdef _WIN32
+     auto* file = reinterpret_cast<FileObject*>(r.source);
+-    if (!is_live(g_live_files, file)) {
+-        log_line("queue request: file %p is not a live IDStorageFileX -> "
+-                 "E_FAIL", static_cast<void*>(file));
++    if (!file) {
++        log_line("queue request: null IDStorageFileX -> E_FAIL");
+         return k_e_fail;
+     }
+-    HANDLE handle = file->handle;
+-    if (!handle) {
+-        log_line("queue request: file %p is closed -> E_FAIL",
+-                 static_cast<void*>(file));
+-        return k_e_fail;
++    {
++        // Pin the object: the live set alone is a TOCTOU check, another
++        // thread could Release the file right after it.
++        std::lock_guard<std::mutex> lock(g_registry_mutex);
++        if (g_live_files.count(file) == 0) {
++            log_line("queue request: file %p is not a live IDStorageFileX -> "
++                     "E_FAIL", static_cast<void*>(file));
++            return k_e_fail;
++        }
++        file->refs.fetch_add(1);
+     }
+-    OVERLAPPED overlap{};
+-    overlap.Offset = static_cast<DWORD>(r.file_offset & 0xFFFFFFFFull);
+-    overlap.OffsetHigh = static_cast<DWORD>(r.file_offset >> 32);
+-    DWORD read = 0;
+-    if (!ReadFile(handle, destination, r.source_size, &read, &overlap) ||
+-        read != r.source_size) {
+-        log_line("queue request: ReadFile(offset=0x%llx size=%lu) read=%lu "
+-                 "error=%lu -> E_FAIL",
+-                 static_cast<unsigned long long>(r.file_offset),
+-                 static_cast<unsigned long>(r.source_size),
+-                 static_cast<unsigned long>(read),
+-                 static_cast<unsigned long>(GetLastError()));
+-        return k_e_fail;
++    std::int32_t result = k_s_ok;
++    {
++        std::lock_guard<std::mutex> handle_lock(file->handle_mutex);
++        HANDLE handle = file->handle;
++        if (!handle) {
++            log_line("queue request: file %p is closed -> E_FAIL",
++                     static_cast<void*>(file));
++            result = k_e_fail;
++        } else {
++            OVERLAPPED overlap{};
++            overlap.Offset = static_cast<DWORD>(r.file_offset & 0xFFFFFFFFull);
++            overlap.OffsetHigh = static_cast<DWORD>(r.file_offset >> 32);
++            DWORD read = 0;
++            if (!ReadFile(handle, destination, r.source_size, &read,
++                          &overlap) ||
++                read != r.source_size) {
++                log_line("queue request: ReadFile(offset=0x%llx size=%lu) "
++                         "read=%lu error=%lu -> E_FAIL",
++                         static_cast<unsigned long long>(r.file_offset),
++                         static_cast<unsigned long>(r.source_size),
++                         static_cast<unsigned long>(read),
++                         static_cast<unsigned long>(GetLastError()));
++                result = k_e_fail;
++            }
++        }
+     }
+-    return k_s_ok;
++    file_release(file); // unpin; the caller's reference is separate
++    return result;
+ #else
+     log_line("queue request: file source on a non-Windows build -> E_NOTIMPL");
+     return k_e_notimpl;
+@@ -439,12 +468,24 @@ void queue_process_locked(QueueObject* self) {
+         }
+         case PendingKind::status: {
+             StatusArrayObject* array = item.status_array;
+-            if (is_live(g_live_status_arrays, array)) {
+-                std::lock_guard<std::mutex> lock(array->mutex);
+-                if (item.status_index < array->capacity) {
+-                    array->results[item.status_index] = segment;
+-                    array->complete[item.status_index] = true;
++            bool pinned = false;
++            {
++                // Pin under the registry lock: liveness alone is TOCTOU.
++                std::lock_guard<std::mutex> lock(g_registry_mutex);
++                if (array && g_live_status_arrays.count(array) != 0) {
++                    array->refs.fetch_add(1);
++                    pinned = true;
++                }
++            }
++            if (pinned) {
++                {
++                    std::lock_guard<std::mutex> lock(array->mutex);
++                    if (item.status_index < array->capacity) {
++                        array->results[item.status_index] = segment;
++                        array->complete[item.status_index] = true;
++                    }
+                 }
++                status_array_release(array); // unpin
+             }
+             segment = k_s_ok;
+             break;
+@@ -480,6 +521,7 @@ std::int32_t queue_query_interface(QueueObject* self, const void* riid,
+                                    void** out) {
+     if (!out) return k_e_invalidarg;
+     *out = nullptr;
++    if (!riid) return k_e_invalidarg;
+     if (iid_equals(riid, k_dstorage_queue_iid) ||
+         iid_equals(riid, k_queue_base_iid) ||
+         iid_equals(riid, k_queue_x2_iid) || iid_equals(riid, k_iunknown_iid)) {
+@@ -526,11 +568,6 @@ void queue_enqueue_request(QueueObject* self, const void* request) {
+         return;
+     }
+     self->pending.push_back(item);
+-    // More than half the capacity since the last submission auto-submits.
+-    if (self->capacity != 0 &&
+-        self->pending.size() >= static_cast<std::size_t>(self->capacity) / 2) {
+-        queue_process_locked(self);
+-    }
+ }
+ 
+ void queue_enqueue_status(QueueObject* self, StatusArrayObject* array,
+@@ -705,6 +742,7 @@ std::int32_t factory_query_interface(FactoryObject* self, const void* riid,
+                                      void** out) {
+     if (!out) return k_e_invalidarg;
+     *out = nullptr;
++    if (!riid) return k_e_invalidarg;
+     if (iid_equals(riid, k_dstorage_factory_iid) ||
+         iid_equals(riid, k_iunknown_iid)) {
+         self->refs.fetch_add(1);
+@@ -725,8 +763,10 @@ std::uint32_t factory_add_ref(FactoryObject* self) {
+ std::uint32_t factory_release(FactoryObject* self) {
+     const std::uint32_t previous = self->refs.fetch_sub(1);
+     if (previous <= 1) {
+-        self->refs.store(1); // singleton: never freed
+-        return 1;
++        // The factory is a process-lifetime singleton and is never freed,
++        // but the count is reported truthfully: the last reference is gone.
++        self->refs.store(0);
++        return 0;
+     }
+     return previous - 1;
+ }
+@@ -736,7 +776,7 @@ std::int32_t factory_create_queue_common(FactoryObject* /*self*/,
+                                          void** out, const char* which) {
+     if (!out) return k_e_invalidarg;
+     *out = nullptr;
+-    if (!riid) return k_e_invalidarg;
++    if (!riid || !desc) return k_e_invalidarg;
+     if (!iid_equals(riid, k_dstorage_queue_iid) &&
+         !iid_equals(riid, k_queue_base_iid) &&
+         !iid_equals(riid, k_queue_x2_iid) &&
+@@ -780,10 +820,14 @@ std::int32_t factory_create_queue(FactoryObject* self, const void* desc,
+ 
+ std::int32_t factory_create_queue1(FactoryObject* self, const void* desc1,
+                                    const void* riid, void** out) {
+-    // DSTORAGE_QUEUE_DESC1 adds Options after the base descriptor.
++    // Only the 24-byte base descriptor is measured. DSTORAGE_QUEUE_DESC1 adds
++    // Options after it, but their layout is not public: reading further would
++    // over-read the caller's buffer and honouring guessed options would be
++    // fake support. They are logged as unparsed and left for the GDK docs.
+     if (desc1) {
+-        log_line("IDStorageFactoryX::CreateQueue1 desc1=%s",
+-                 hex_prefix(desc1, 48).c_str());
++        log_line("IDStorageFactoryX::CreateQueue1 base_desc=%s "
++                 "(DESC1 options not parsed)",
++                 hex_prefix(desc1, 24).c_str());
+     }
+     return factory_create_queue_common(self, desc1, riid, out, "CreateQueue1");
+ }
+@@ -792,7 +836,7 @@ std::int32_t factory_open_file(FactoryObject* /*self*/, const wchar_t* path,
+                                const void* riid, void** out) {
+     if (!out) return k_e_invalidarg;
+     *out = nullptr;
+-    if (!path) return k_e_invalidarg;
++    if (!path || !riid) return k_e_invalidarg;
+     if (!iid_equals(riid, k_dstorage_file_iid) &&
+         !iid_equals(riid, k_iunknown_iid)) {
+         log_line("IDStorageFactoryX::OpenFile path=%s riid=%s -> E_NOINTERFACE",
+@@ -845,13 +889,14 @@ std::int32_t factory_create_status_array(FactoryObject* /*self*/,
+                                          void** out) {
+     if (!out) return k_e_invalidarg;
+     *out = nullptr;
++    if (!riid) return k_e_invalidarg;
+     if (capacity == 0 || capacity > 0x10000) {
+         log_line("IDStorageFactoryX::CreateStatusArray capacity=%lu -> "
+                  "E_INVALIDARG (supported 1..65536)",
+                  static_cast<unsigned long>(capacity));
+         return k_e_invalidarg;
+     }
+-    if (riid && !iid_equals(riid, k_dstorage_status_array_iid) &&
++    if (!iid_equals(riid, k_dstorage_status_array_iid) &&
+         !iid_equals(riid, k_status_array_pc_iid) &&
+         !iid_equals(riid, k_iunknown_iid)) {
+         log_line("IDStorageFactoryX::CreateStatusArray riid=%s -> "
+@@ -894,6 +939,13 @@ void factory_set_debug_flags(FactoryObject* self, std::uint32_t flags) {
+ 
+ std::int32_t factory_set_staging_buffer_size(FactoryObject* self,
+                                              std::uint32_t size) {
++    if (size > k_max_staging_size) {
++        log_line("IDStorageFactoryX::SetStagingBufferSize size=0x%lx -> "
++                 "E_INVALIDARG (max 0x%lx)",
++                 static_cast<unsigned long>(size),
++                 static_cast<unsigned long>(k_max_staging_size));
++        return k_e_invalidarg;
++    }
+     if (queue_count() > 0 && size != self->staging_size) {
+         log_line("IDStorageFactoryX::SetStagingBufferSize size=0x%lx with "
+                  "queues alive -> E_NOTIMPL (locked staging buffer not "
+@@ -922,6 +974,9 @@ std::int32_t factory_set_staging_buffer_size(FactoryObject* self,
+     }
+     self->staging_buffer = buffer;
+     self->staging_size = size;
++    // Nothing consumes the staging buffer yet: raw reads go straight to the
++    // caller's destination and compression is E_NOTIMPL. It is the future
++    // decompression target, so it is reserved and tracked now.
+     log_line("IDStorageFactoryX::SetStagingBufferSize size=0x%lx (%lu bytes) "
+              "-> reserved %p (S_OK)",
+              static_cast<unsigned long>(size),
+@@ -964,7 +1019,6 @@ std::int32_t hle_DStorageGetFactory(const void* riid, void** out) {
+     *out = nullptr;
+     if (iid_equals(riid, k_dstorage_factory_iid) ||
+         iid_equals(riid, k_iunknown_iid)) {
+-        g_factory.vtable = g_factory_vtable;
+         g_factory.refs.fetch_add(1);
+         *out = &g_factory;
+         return k_s_ok;
+@@ -975,6 +1029,9 @@ std::int32_t hle_DStorageGetFactory(const void* riid, void** out) {
+ } // namespace
+ 
+ void register_dstorage_module() {
++    // Set the vtable once, before any thread can obtain the factory. Writing
++    // it in DStorageGetFactory would race with concurrent callers.
++    g_factory.vtable = g_factory_vtable;
+     HleRegistry::instance().register_module(HleModule{
+         "xcrdapi",
+         {"XCRDAPI.dll"},

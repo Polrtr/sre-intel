@@ -31,6 +31,12 @@ extern const std::uint8_t k_dstorage_status_array_iid[16];
 // Console IDStorageQueueX1 IID, measured from CreateQueue1 (slot 10).
 extern const std::uint8_t k_dstorage_queue_iid[16];
 
+// COM notes: the factory is a process-lifetime singleton. Release() never
+// destroys it: the last Release leaves one permanent reference and returns 1
+// (not the COM-ideal 0), so the return value is not an ownership signal.
+// QueryInterface(nullptr) follows the Microsoft convention (E_NOINTERFACE);
+// methods that take an IID reject null with E_INVALIDARG.
+
 // Registers the XCRDAPI.dll exports (DStorageGetFactory) in the HLE registry.
 void register_dstorage_module();
 

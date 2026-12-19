@@ -169,6 +169,7 @@ struct IatBinding {
     bool resolved = false;
     ImportProvenance provenance = ImportProvenance::Unknown;
     std::uint64_t address = 0;        // resolved function address
+    std::uint64_t original_value = 0; // slot content before binding
 };
 
 struct IatBindResult {

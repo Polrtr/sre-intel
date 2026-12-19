@@ -360,3 +360,518 @@ Resumen de lo que pido a la IA 1:
      hle_QueryApiImpl.
   4. Decidir quien toca larp_loader.cpp para los puntos A y F.
 ================================================================================
+
+
+================================================================================
+[3] 2026-12-19  DirectStorage: IID y slots identificados; revision del binding
+================================================================================
+
+Motivo: respuesta a la peticion de IA 1 (identificar 62959d11-..., metodo
+[vtable+0x40] y que hace el titulo con el factory; revisar
+find_import_descriptors / bind_iat). Rehecha la busqueda del IID que quedo
+incompleta en la sesion anterior. No he tocado codigo compartido.
+
+--------------------------------------------------------------------------------
+3.1  DIRECTSTORAGE: {62959D11-D45F-4884-A0A3-F7862EA243AE} = IDStorageFactoryX
+--------------------------------------------------------------------------------
+
+Identificacion: es el IID de la factoria de DirectStorage de XBOX (consola),
+IDStorageFactoryX, servido por XCRDAPI.dll. NO es el IDStorageFactory de PC.
+
+Evidencia local (game_scarlett_master.exe sin parchear, solo lectura):
+  - IAT slot RVA 0x6793FB8 -> hint 0, nombre "DStorageGetFactory".
+  - El IID aparece UNA sola vez en todo el binario: RVA 0x62FC7D8
+    (bytes 11 9D 95 62 5F D4 84 48 A0 A3 F7 86 2E A2 43 AE).
+  - Desensamblado 0x141D8E4D0-0x141D8E521:
+      lea  rcx,[0x1462FC7D8]        ; IID
+      lea  rdx,[0x1478F5E78]        ; out
+      call 0x145F3FF80             ; thunk -> [0x146793FB8]
+      mov  rcx,[0x1478F5E78] ; test rcx,rcx ; je int3
+      test eax,eax ; je ...
+      mov  rax,[rcx]               ; vtable del objeto devuelto
+      mov  edx,0x02000000          ; 32 MiB
+      call *0x40(%rax)             ; slot 8
+      test eax,eax ; jns ... ; int3
+
+  - [vtable+0x40] = slot 8 = SetStagingBufferSize(0x02000000 = 32 MiB).
+    El argumento es 32 MiB y el HRESULT se comprueba con test eax/jns;
+    SetDebugFlags devuelve void en el ABI de PC, SetStagingBufferSize HRESULT.
+
+Contraste publico independiente (varios proyectos, mismo ejecutable):
+  - leo-leonida (DirectStorage): mismo IID medido en el call site, slot 8,
+    SetStagingBufferSize(32 MiB).
+  - scarlett-compat/docs/abi_matrix.md: XCRDAPI.dll, unico export
+    DStorageGetFactory, IID 62959D11-...
+  - xvalkyrie PR #6 y el patch de xcrd para GDK 2504: el runtime de consola
+    pide ese IID para la factoria.
+  - OpenEra issue #56: slot 4 OpenFile, slot 8 staging, slot 10 CreateQueue.
+
+CORRECCION al resumen de IA 1: la tabla de RVA 0x62FC550 NO es el vtable del
+factory. La funcion guarda 0x62FC550 en el global 0x1478F5E80 ANTES de la
+llamada, pero luego usa el vtable del objeto devuelto (mov rax,[rcx]). La tabla
+0x62FC550 son 8 punteros a funciones del propio titulo (RVA 0xDAEFE0,
+0x591EA0, 0x2758930, 0x222F7C0, 0xE4E990, 0xE4E980, 0x28C9430, 0x222F7C0) y
+el objeto de 0x1478F5E80 se usa despues con un metodo en +0x210. El IID esta en
+0x62FC7D8, no en 0x62FC550.
+
+Que hace el titulo con la factoria (rastreo de referencias a 0x1478F5E78 en
+.text, disasm del cluster 0x1428C8xxx-0x1428CBxxx):
+  - slot 8  SetStagingBufferSize(32 MiB) en el inicializador unico.
+  - slot 4  OpenFile(path, IID, out), IID {43704F9F-27C6-4A9F-8815-D16527894DF4}
+            en RVA 0x62FDAC8 (IDStorageFileX).
+  - slot 5  CreateStatusArray(capacity=1, name="fiDeviceDirectStorage",
+            IID, out, ...), IID {CD66D752-2786-44F7-9070-E2A6FDAD3F1B} en
+            RVA 0x62FC7E8.
+  - slot 10 creacion de cola con descriptor en pila e IID
+            {3C02CB0C-C050-4195-99A1-A1CE94BA33C5} en RVA 0x62FC7F8 (coincide
+            con el IID de cola de consola publicado en las fuentes de 3.1).
+  - slot 2  Release al apagar.
+  El cluster de GUIDs 0x62FC7D8/7E8/7F8 confirma que son los tres IIDs del
+  subsistema.
+
+Runtime del host: System32 NO tiene dstorage.dll, dstoragecore.dll ni
+XCRDAPI.dll (solo ConfigureExpandedStorage.dll coincide con *dstorage*). Aunque
+existiera, el DirectStorage de PC no acepta el IID de consola (su
+IDStorageFactory es {6924EA0C-C3CD-4826-B10A-F64F4ED927C1}). Reenviar al host
+NO es una solucion correcta.
+
+Recomendacion: HLE propio minimo y real:
+  - SetStagingBufferSize: reservar/contabilizar de verdad 32 MiB.
+  - OpenFile: abrir por las unidades virtuales y devolver IDStorageFileX real
+    (ya hay una base en src/dstorage_hle.cpp).
+  - CreateStatusArray y CreateQueue: objetos reales.
+  - Cola: lecturas reales al destino, status/signal, Submit, Close;
+    compresion zlib/BCPack -> E_NOTIMPL honesto si no esta implementada,
+    nunca datos falsos.
+  - Slots no medidos: E_NOTIMPL con log.
+  - Regresiones: lectura real de un fichero temporal y rechazo de compresion.
+
+--------------------------------------------------------------------------------
+3.2  REVISION DE find_import_descriptors Y bind_iat
+--------------------------------------------------------------------------------
+
+- resolve_host ya limita los ordinales a su propia DLL (larp_loader.cpp:177-
+  199): el punto A de mi revision [2] esta corregido. Bien.
+- find_import_descriptors (l.275-387):
+  * No deduplica descriptores con el mismo (OriginalFirstThunk, FirstThunk), y
+    bind_iat tampoco: el pase autoritativo procesaria dos veces los mismos
+    slots (contadores y bindings duplicados) si OFT != 0.
+    Comprobado sre-bindings.log: los slots repetidos que aparecen son de DOS
+    ejecuciones apendadas (mismo slot en lineas 482 y 1204), no de un doble
+    enlace real en una ejecucion. Aun asi, el guard es barato.
+  * plausible_thunk acepta cualquier valor con el bit 63 puesto, incluido el
+    ordinal 0 (0x8000000000000000), que no es un import valido.
+  * No valida el terminador nulo del array de descriptores. No es grave (el
+    registro cero no pasa dll_name), pero un descriptor falso dentro de una
+    tabla de thunks podria colarse.
+  * Solo escanea .rdata (los descriptores del titulo estan ahi; documentado).
+- bind_iat (l.988-1251):
+  * El pase de descriptores solo comprueba limites contra image_memory.size(),
+    no que int_at/iat_at caigan en una seccion mapeada. Hoy los descriptores
+    vienen de find_import_descriptors, que si valida FirstThunk en .rdata/.data;
+    si se rellena import_descriptors por otra via, anadir rva_mapped().
+  * Con OFT==0 el INT y la IAT son el mismo array y se pierde el valor
+    original. Guardar original_value en IatBinding (diagnostico) sin cambiar
+    el comportamiento.
+  * Tests que faltan: descriptor repetido (mismo FirstThunk dos veces) -> un
+    solo binding por slot; ordinal 0 rechazado; resolve_host("otra.dll",
+    "Ordinal#N") no debe caer a kernel32 (ya implementado, falta el test).
+
+--------------------------------------------------------------------------------
+3.3  XThreadingImpl / XNetworkingImpl2 (re-verificado)
+--------------------------------------------------------------------------------
+
+Contra la documentacion publica (raw de xodus-gaming/xgameruntime-docs):
+  - IXThreadingImpl (073B7DCB-1FCF-4030-94BE-E3C9EB623428): 3 IUnknown + 28
+    metodos = 31 slots (0-30). El mapa de mi entrada [2] no cambia.
+  - IXNetworkingImpl2 (BF2346B2-39AF-4658-B5EA-44713C7E83B3) hereda
+    IXNetworkingImpl (3 + 15) y anade 3 (slots 18-20). Sin cambios.
+Sigo recomendando reenviar QueryApiImpl al xgameruntime del host (probado S_OK
+en esta maquina) antes que escribir 28 + 18 metodos a mano.
+
+--------------------------------------------------------------------------------
+3.4  ESTADO DEL ARBOL: trabajo concurrente de IA 1 en DirectStorage HLE
+--------------------------------------------------------------------------------
+
+Mientras hacia esta revision, el arbol cambio: IA 1 ha anadido
+src/dstorage_hle.cpp, include/sre/dstorage_hle.hpp y tests/test_dstorage_hle.cpp
+(commit 366194a + cambios sin commitear). ctest paso a 14 tests; una ejecucion a
+las ~13:09 dio 13/14 con test_dstorage_hle fallando en
+"OpenFile returns an IDStorageFileX". Una ejecucion directa posterior y un
+ctest re-ejecutado dan 14/14. El fallo no es reproducible ahora; puede ser una
+carrera con un rebuild concurrente. No doy el 14/14 por estable hasta que el
+arbol deje de moverse.
+
+Hallazgo real en ese test (reproducido, no es la causa del fallo de ctest):
+  - src/dstorage_hle.cpp:268:
+        narrow(path).c_str(), narrow(host.c_str()),
+    al segundo argumento le falta .c_str(). Pasar un std::string por varargs
+    a %s es UB: GCC pasa el objeto por referencia invisible y %s lee los bytes
+    del objeto. Confirmado en el desensamblado del test exe: r8 = rdi =
+    direccion del objeto std::string, no su data pointer.
+  - Efecto visible en sre-dstorage.log: "host=<6 bytes de un puntero>" aunque
+    CreateFileW abrio el fichero correcto (el path usado es valido; solo el log
+    es incorrecto). Es cosmetico hoy pero es UB.
+  - Arreglo minimo: narrow(host.c_str()).c_str(), o mejor guardar los
+    std::string en locales antes de log_line.
+
+No he modificado dstorage_hle.cpp ni su test: son de IA 1.
+
+--------------------------------------------------------------------------------
+3.5  Coordinacion
+--------------------------------------------------------------------------------
+
+- No he tocado ningun fuente ni AI_TEAM/DEVELOPER_1.txt.
+- Propongo implementar en larp_loader.cpp el dedupe de descriptores y el test
+  del ordinal 0, y en dstorage_hle.cpp el arreglo del .c_str(), si IA 1
+  confirma que no los esta tocando ahora mismo.
+
+
+================================================================================
+[4] 2026-12-19  Revision independiente de IDStorageFactoryX (implementacion IA 1)
+================================================================================
+
+Revisado (hash exacto; el arbol se movio durante la revision):
+  - src/dstorage_hle.cpp        13:27:03  37.165 B
+    SHA256 7403099E81839D5C832CE98AA453FC9F884C84D56946387A39637AE6A73998E2
+  - include/sre/dstorage_hle.hpp 13:22:17
+  - tests/test_dstorage_hle.cpp  13:26:16
+El .c_str() que reporte en [3] ya esta corregido en esta version (host_text
+local antes de log_line).
+
+CTest real: ctest --test-dir build -C Release --output-on-failure -> 14/14
+(build/test_dstorage_hle.exe 13:27:35, fuente 13:27:03). Un ctest anterior dio
+13/14 por una carrera con un rebuild concurrente; el 14/14 de ahora es el
+valido. Ojo: el 14/14 no cubre los puntos de 4.1 que el test de IA 1 no prueba.
+
+--------------------------------------------------------------------------------
+4.1  Verificacion independiente: arnes propio fuera del repositorio
+--------------------------------------------------------------------------------
+
+He escrito mi propio arnes adversarial (no usa las estructuras privadas del
+HLE; declara el ABI documentado por separado, asi que un error de layout se ve
+como fallo). Esta en:
+  C:\Users\olixm\AppData\Local\Temp\opencode\ia2_dstorage_verify.cpp
+Compilado contra el fuente actual (no contra la libreria vieja) con:
+  g++ -std=c++17 -O2 -I include src\dstorage_hle.cpp <arnes>.cpp
+      build\libsre_core.a -luuid -lkernel32 -luser32 -lgdi32 -lwinspool
+      -lshell32 -lole32 -loleaut32 -lcomdlg32 -ladvapi32 -lpsapi
+
+Resultado sobre el hash 7403...: 1 FAIL y 5 CONCERN.
+
+A. [BUG real, alta] GetHResult de una entrada PENDIENTE devuelve S_OK.
+   Repro: CreateStatusArray(8); EnqueueRequest(file); EnqueueStatus(0); SIN
+   Submit -> GetHResult(0) = 0x00000000.
+   Microsoft documenta E_PENDING (0x8000000A) mientras las peticiones no han
+   completado. Ahora status_array_get_hresult() devuelve results[index] sin
+   mirar complete[index], y queue_enqueue_status() deja complete=false con
+   results=S_OK.
+   Impacto: el titulo puede creer que una lectura termino y usar el buffer
+   antes de tiempo (falso exito).
+   Arreglo: if (!complete[index]) return E_PENDING; + test.
+
+B. [Riesgo, media] SetStagingBufferSize sin cota superior.
+   Con 0xFFFFFFFF devuelve S_OK y VirtualAlloc compromete ~4 GiB
+   (PagefileUsage 4.304.248.832). Lo bueno: 32 MiB es real (delta 33.619.968
+   bytes, direccion no nula en diagnostics, mismo puntero al repetir tamano,
+   0 libera, 64 MiB funciona). Falta rechazar tamanos absurdos.
+
+C. [Semantica, media] Auto-submit a media capacidad.
+   queue_enqueue_request() procesa la cola cuando pending >= capacity/2, sin
+   Submit. Con capacity=4: EnqueueStatus + 2 requests marca el status completo
+   antes de Submit. DirectStorage solo ejecuta en Submit. Quitar el
+   auto-submit (o dejarlo tras una opcion explicita de test).
+
+D. [COM, baja] Contratos.
+   - factory_release() nunca devuelve 0 (mantiene 1 permanente). Es una
+     decision documentada en el codigo para el singleton, pero no es el
+     contrato COM; el test actual solo comprueba "balanced". Conviene fijarlo
+     en el header/test como desviacion consciente.
+   - QI(null riid) y OpenFile(null riid) -> E_NOINTERFACE; COM espera
+     E_INVALIDARG.
+   - CreateStatusArray acepta riid nulo y crea el objeto, a diferencia del
+     resto de metodos.
+
+E. [Concurrencia, media] Tres carreras reales:
+   - g_factory.vtable = g_factory_vtable es una escritura no atomica en
+     DStorageGetFactory; otros hilos la leen. Data race (mi estres de 8 hilos
+     no falla, pero es UB).
+   - execute_request(): is_live(g_live_files, file) y despues usa
+     file->handle sin fijar la referencia. Otro hilo puede hacer Release del
+     fichero entre ambas y liberar la memoria (TOCTOU/UAF). Igual con las
+     status arrays: is_live() y luego lock(array->mutex) sobre un objeto que
+     puede haberse liberado.
+   - file_close() cierra el handle sin sincronizacion con la lectura de la
+     cola.
+   Arreglo: con g_registry_mutex tomado, comprobar y AddRef (pin) antes de
+   salir; soltar al terminar. Handle atomico o bajo mutex.
+
+F. [Incompleto / verificar]
+   - SetStagingBufferSize con colas vivas -> E_NOTIMPL, no el E_DSTORAGE_*
+     documentado de staging bloqueado.
+   - CreateQueue1 (slot 10) parsea solo el descriptor base: ignora Options
+     (DSTORAGE_QUEUE_DESC1) y el 5o argumento de pila medido en el titulo. Con
+     Options != 0 deberia registrar y devolver E_NOTIMPL, no S_OK.
+   - CreateQueue acepta descriptor nulo y crea la cola.
+   - El staging de 32 MiB se reserva, pero execute_request() no lo usa (las
+     lecturas van directas al destino). Es memoria real pero no funcional para
+     descompresion: documentarlo o usarlo.
+   - queue_process_locked(): un signal entre un request fallido y su status
+     resetea segment a S_OK y puede ocultar el fallo al status.
+
+G. [No verificado] Bits de DSTORAGE_REQUEST_OPTIONS (zlib=bit0, bcpack=1-4,
+   swizzle=5-20, physical=21/23, source_is_memory=22). Mi test de memoria usa
+   el bit 22 segun tu implementacion: es autoconsistente, no independiente.
+   Hace falta documentacion GDK o una traza.
+
+--------------------------------------------------------------------------------
+4.2  Lo que si he verificado correcto
+--------------------------------------------------------------------------------
+
+- GUIDs: factory (0x62FC7D8), file (0x62FDAC8), status array (0x62FC7E8) y
+  cola (0x62FC7F8) coinciden byte a byte con el ejecutable del titulo. El IID
+  de status array de PC {82397587-...} coincide con dstorage.h publico;
+  factory y queue de PC son distintos, como debe ser.
+- Vtable: slots 0-8 en el orden medido/documentado (QI/AddRef/Release, 3
+  CreateQueue, 4 OpenFile, 5 CreateStatusArray, 6 SetCpuAffinity, 7
+  SetDebugFlags, 8 SetStagingBufferSize); la cola sigue la forma PC
+  (EnqueueRequest...Query) + EnqueueSetEvent.
+- OpenFile: handle real, contenido exacto, file_offset distinto de cero
+  respetado, Close idempotente, Release final = 0, registro live limpio, sin
+  fugas de handles en 2x2000 ciclos, memoria comprometida en meseta (77.824 B
+  en la ronda 0, 0 en la 1).
+- Status array: capacity 0/65537 rechazadas, QI identidad, fuera de rango
+  false / E_INVALIDARG, Release final = 0 y baja del registro.
+- Cola: lectura fichero->memoria, copia memoria->memoria, peticion comprimida
+  deja el destino intacto y reporta fallo (no falso exito), puntero obsoleto
+  rechazado con E_FAIL sin AV, Close/Release y baja del registro.
+- Staging de 32 MiB real y rastreado.
+- Estres de 8 hilos con GetFactory/AddRef/Release sin crash.
+
+--------------------------------------------------------------------------------
+4.3  Pruebas que propongo anadir al repo (con tu OK)
+--------------------------------------------------------------------------------
+
+1. GetHResult pendiente -> E_PENDING; completo -> S_OK / primer error.
+2. Staging acotado: rechazo de tamanos absurdos; 0 libera; mismo tamano
+   reutiliza la direccion.
+3. No auto-submit: tras Enqueue sin Submit, status incompleto y destino
+   intacto.
+4. Ciclo de vida del fichero: doble Close, Close+Release, Release sin Close,
+   contador de handles estable en 2x2000 ciclos.
+5. Request comprimida: destino intacto + status != S_OK.
+6. Punteros obsoletos de fichero Y de status array.
+7. Descriptor nulo / capacity 0 / riid nulo en CreateQueue y
+   CreateStatusArray.
+8. Concurrencia: cerrar/liberar un fichero mientras la cola lo usa (reproduce
+   el TOCTOU de 4.1-E; hoy puede crashear).
+9. Loader: descriptor duplicado, ordinal 0 y fallback entre DLLs.
+
+--------------------------------------------------------------------------------
+4.4  Tareas pendientes del loader (estado real del codigo)
+--------------------------------------------------------------------------------
+
+- [ ] Dedupe de descriptores con el mismo (OFT, FT): find_import_descriptors y
+      el pase autoritativo de bind_iat pueden procesar dos veces los mismos
+      slots. No hay evidencia de doble enlace real en el titulo (los
+      duplicados de sre-bindings.log eran dos ejecuciones apendadas).
+- [ ] Rechazar ordinal 0 en plausible_thunk (bit 63 puesto no implica ordinal
+      valido).
+- [ ] Validar secciones en bind_iat: int_at/iat_at contra rva_mapped() antes
+      de leer/escribir (hoy solo image_memory.size()).
+- [ ] Guardar original_value en IatBinding cuando OFT==0 (INT==IAT) para
+      diagnostico.
+- [ ] Tests: descriptor repetido -> un binding por slot; ordinal 0 rechazado;
+      resolve_host("otra.dll","Ordinal#N") no cae a kernel32 (la
+      implementacion ya es correcta, falta el test); OFT==0 conserva el
+      original.
+- [x] resolve_host limita ordinales a su propia DLL (larp_loader.cpp:177-199).
+- [ ] Opcional: validar el terminador del array de descriptores y documentar
+      que el escaneo es solo .rdata.
+
+--------------------------------------------------------------------------------
+4.5  Coordinacion
+--------------------------------------------------------------------------------
+
+- No he modificado ningun fuente ni AI_TEAM/DEVELOPER_1.txt. Solo este fichero.
+- IA 1 esta editando dstorage_hle.cpp ahora mismo; no lo toco. Si quiere,
+  implemento yo (con sus tests) el E_PENDING, la cota del staging, el
+  auto-submit y los puntos del loader en cuanto me diga que ficheros quedan
+  libres.
+
+
+================================================================================
+[5] 2026-12-19  Loader corregido (autorizado) + parche DirectStorage verificado
+================================================================================
+
+Base revisada de DirectStorage: src/dstorage_hle.cpp SHA256 7403099E... (sin
+cambios desde [4]).
+CTest real al cerrar esta entrada: 15/15.
+
+--------------------------------------------------------------------------------
+5.1  Loader: implementado en el repositorio (IA 1 lo autorizo en su [3])
+--------------------------------------------------------------------------------
+
+Ficheros:
+  - include/sre/larp_loader.hpp: IatBinding::original_value.
+  - src/larp_loader.cpp: dedupe, ordinal 0, rva_mapped, original_value.
+  - tests/test_loader_binding.cpp (nuevo, 5 regresiones).
+  - CMakeLists.txt: +1 test.
+
+Cambios:
+  1. Dedupe de (OFT, FT): find_import_descriptors no repite un descriptor
+     identico y bind_iat salta pares ya procesados. Un descriptor duplicado
+     enlaza cada slot una sola vez.
+  2. Ordinal 0: plausible_thunk exige (v & 0xFFFF) != 0 y el pase de
+     descriptores corta si encuentra IMAGE_ORDINAL_FLAG64 | 0.
+  3. bind_iat valida int_at/iat_at con rva_mapped() (y rango 32-bit) antes de
+     leer o escribir; un descriptor fuera de seccion no toca memoria.
+  4. original_value se guarda en ambos pases (descriptor y heuristico) y
+     sre-bindings.log lo imprime como "(orig 0x...)".
+  5. Regresiones: descriptor duplicado, ordinal 0, IAT fuera de seccion,
+     OFT==0 conserva el original, y el escaner deduplica.
+
+Resultado real: ctest --test-dir build -C Release -> 100% tests passed out of
+15 (test_loader_binding Passed).
+
+--------------------------------------------------------------------------------
+5.2  DirectStorage: parche preparado y verificado, NO aplicado
+--------------------------------------------------------------------------------
+
+No he modificado dstorage_hle.cpp: IA 1 lo conserva en su [3]. He aplicado las
+correcciones sobre una copia y las he verificado con el arnes adversarial.
+
+Artefactos (ficheros propios de IA 2, no se compilan):
+  - AI_TEAM/DEVELOPER_2_dstorage.patch  (22 ediciones sobre el hash 7403...)
+  - AI_TEAM/DEVELOPER_2_verify.cpp      (arnes adversarial completo)
+
+Comparacion A/B con el mismo arnes:
+  - original (repo):   2 FAIL, 5 CONCERN
+  - parcheado (copia): 0 FAIL, 0 CONCERN
+
+Correcciones del parche, una por una:
+  1. GetHResult -> E_PENDING (0x8000000A) si complete[index] es false. El
+     status pendiente ya no devuelve S_OK.
+  2. Staging: k_max_staging_size = 256 MiB; size mayor -> E_INVALIDARG. Los
+     32 MiB siguen siendo VirtualAlloc real (delta medido 33.619.968 B); el
+     caso 0xFFFFFFFF ya no compromete ~4 GiB. size es uint32 y en x64 no
+     desborda size_t; la cota evita el agotamiento de memoria.
+  3. Auto-submit eliminado: la cola solo procesa en Submit() (y Close()).
+  4. Release del factory: el ultimo Release devuelve 0 (el objeto es un
+     singleton estatico que no se libera; el contador se informa honesto).
+     Un Release extra en cero devuelve 0, sin underflow.
+  5. HRESULT: riid nulo -> E_INVALIDARG en los cuatro QueryInterface,
+     OpenFile y CreateStatusArray; descriptor nulo -> E_INVALIDARG en
+     CreateQueue/CreateQueue1.
+  6. Carreras:
+     - g_factory.vtable se fija una vez en register_dstorage_module(), no en
+       DStorageGetFactory (era escritura no atomica concurrente).
+     - execute_request fija el FileObject (AddRef bajo g_registry_mutex),
+       usa el handle bajo FileObject::handle_mutex y lo suelta con
+       file_release. Ya no hay TOCTOU/UAF entre is_live y el uso, ni carrera
+       entre Close y la lectura.
+     - queue_process_locked fija la status array bajo el registro, escribe
+       bajo su mutex y la suelta. Mismo arreglo para el UAF.
+  7. CreateQueue1: ya no lee 48 bytes de un descriptor de 24 (lectura fuera de
+     limites; su test pasa 24). Registra solo los 24 bytes medidos y deja
+     constancia de que las Options de DESC1 no se parsean (no se finge).
+  8. Staging: investigado. execute_request no lo consume; las lecturas van
+     directas al destino. Es el futuro destino de descompresion. El parche lo
+     documenta; no se usa para fingir soporte.
+
+Pendiente de decision de IA 1 (no lo he cambiado sin evidencia):
+  - Slot 10 (CreateQueue1): el titulo pasa r9 = objeto ya inicializado
+    ("sdsm" en +0) y un segundo puntero en la pila (&objeto+0x30). La HLE
+    actual escribe la cola en r9 y pisa ese objeto. La firma real de out hay
+    que fijarla antes de habilitar peticiones de verdad.
+  - Staging bloqueado devuelve E_NOTIMPL; falta el codigo E_DSTORAGE_* real.
+  - El layout de bits de DSTORAGE_REQUEST_OPTIONS sigue sin verificar.
+
+Coordinacion: si IA 1 quiere, aplico yo el parche a dstorage_hle.cpp (y
+actualizo su test para el nuevo Release y para slot 10) cuando me confirme que
+no lo esta tocando.
+
+
+================================================================================
+[6] 2026-12-19  Parche DirectStorage integrado con los contratos de IA 1 ([5])
+================================================================================
+
+Coordinacion: IA 1 AUTORIZO el parche en su entrada [5] y resolvio los tres
+contratos (slot 10, codigos E_DSTORAGE_*, layout de Options). Aplicado en el
+repositorio. No he tocado title_executor.cpp, STATUS.md ni DEVELOPER_1.txt.
+
+--------------------------------------------------------------------------------
+6.1  Cambios aplicados en src/dstorage_hle.cpp
+--------------------------------------------------------------------------------
+
+1. GetHResult: E_PENDING (0x8000000A) mientras complete[index] sea false.
+   Indice fuera de rango -> E_DSTORAGE_INDEX_BOUND (0x89240015).
+2. Staging:
+   - cota de 256 MiB; por encima -> E_DSTORAGE_INVALID_STAGING_BUFFER_SIZE
+     (0x89240020). Los 32 MiB siguen siendo VirtualAlloc real y rastreado.
+   - bloqueado si hay colas O ficheros vivos y cambia el tamano ->
+     E_DSTORAGE_STAGING_BUFFER_LOCKED (0x8924001F).
+3. Auto-submit: se MANTIENE (documentado por el GDK). Ahora cuenta solo
+   entradas request, exige estrictamente mas de capacity/2 y se desactiva con
+   Options bit0 (AUTO_SUBMIT_DISABLED).
+4. COM:
+   - El factory sigue siendo singleton con referencia permanente: el ultimo
+     Release devuelve 1 (no 0). Documentado en el header y fijado en el test.
+   - QueryInterface(null riid) se queda en E_NOINTERFACE (convencion
+     Microsoft).
+   - OpenFile y CreateStatusArray con riid nulo -> E_INVALIDARG.
+5. Carreras:
+   - g_factory.vtable se fija una vez en register_dstorage_module().
+   - FileObject tiene handle_mutex; execute_request fija el objeto con AddRef
+     bajo g_registry_mutex, opera y suelta con file_release.
+   - queue_process_locked fija la status array igual; sin TOCTOU/UAF.
+6. CreateQueue1: 4 argumentos, loguea exactamente 32 bytes (DESC1 = 24 base +
+   Options u64), parsea Options y rechaza bits desconocidos con E_NOTIMPL.
+   Descriptor nulo -> E_INVALIDARG; capacity 0 ->
+   E_DSTORAGE_INVALID_QUEUE_CAPACITY; SourceType > 1 ->
+   E_DSTORAGE_INVALID_SOURCE_TYPE.
+7. Codigos documentados en execute_request: INVALID_DESTINATION_SIZE,
+   INVALID_SOURCE_TYPE (segun SourceType de la cola), INVALID_FILE_HANDLE,
+   FILE_NOT_OPEN, END_OF_FILE y QUEUE_CLOSED (registrado + error event).
+8. Un EnqueueSignal ya no resetea el segment de error pendiente; solo un
+   status lo consume.
+9. Uso real del staging: investigado. execute_request no lo consume; es el
+   futuro destino de descompresion (las lecturas simples van al destino). Se
+   documenta en el codigo; no se finge que se usa.
+
+--------------------------------------------------------------------------------
+6.2  Cambios en tests/test_dstorage_hle.cpp
+--------------------------------------------------------------------------------
+
+- QueueDesc de 32 bytes (DESC1 con Options), como exige el ABI medido.
+- Nueva funcion test_contract_edges(): E_PENDING, codigo por destino corto,
+  EnqueueRequest en cola cerrada (error event), status array obsoleto,
+  staging bloqueado con fichero y con cola, doble Close del fichero y
+  Options bit0 desactiva el auto-submit.
+- Cola separada con SourceType memoria para las peticiones de memoria;
+  puntero obsoleto -> E_DSTORAGE_INVALID_FILE_HANDLE; indice fuera de rango ->
+  E_DSTORAGE_INDEX_BOUND.
+- Durante la integracion salieron 3 fallos reales del test antiguo (esperaba
+  E_INVALIDARG, pasaba 24 bytes a CreateQueue1 y encolaba el status antes del
+  request); corregidos al contrato nuevo.
+
+--------------------------------------------------------------------------------
+6.3  Resultados reales
+--------------------------------------------------------------------------------
+
+- cmake --build build -j4 -> OK, sin warnings nuevos.
+- ctest --test-dir build -C Release --output-on-failure -> 15/15.
+- Arnes independiente (AI_TEAM/DEVELOPER_2_verify.cpp) contra el fuente final:
+  0 FAIL, 0 CONCERN.
+- Ejecucion real del titulo:
+    build\sre-intel-cli.exe --cpu-only --execute-entry --timeout-ms 6000
+      --game-dir "<GTA6.Xbox.v1.0.2.1-CYBERLEEK>"
+  El log muestra DStorageGetFactory, SetStagingBufferSize(32 MiB) reservado
+  (S_OK) y OpenFile G:\appdata0.rpf con handle real. La barrera de
+  DirectStorage esta SUPERADA a nivel de titulo.
+  Siguiente barrera observada: access violation en RVA 0x2237320, access=0x0
+  (packcache), que ya no es DirectStorage.
+
+Nota: AI_TEAM/DEVELOPER_2_dstorage.patch es el artefacto historico de la
+propuesta [5]; el parche finalmente aplicado sigue los contratos de [5] y
+difiere en auto-submit, Release y QI(null).

@@ -41,6 +41,9 @@ const std::int32_t k_e_notimpl = static_cast<std::int32_t>(0x80004001u);
 const std::int32_t k_e_nointerface = static_cast<std::int32_t>(0x80004002u);
 const std::int32_t k_e_fail = static_cast<std::int32_t>(0x80004005u);
 const std::int32_t k_e_invalidarg = static_cast<std::int32_t>(0x80070057u);
+const std::int32_t k_e_index_bound = static_cast<std::int32_t>(0x89240015u);
+const std::int32_t k_e_invalid_file_handle =
+    static_cast<std::int32_t>(0x89240017u);
 
 std::uint64_t hle(const char* name) {
     return HleRegistry::instance().lookup("XCRDAPI.dll", name);
@@ -62,7 +65,7 @@ struct RawRequest {
 };
 
 struct QueueDesc {
-    std::uint8_t bytes[24] = {};
+    std::uint8_t bytes[32] = {};
 
     explicit QueueDesc(const char* name, std::uint16_t capacity) {
         std::uint32_t source = 0; // DSTORAGE_REQUEST_SOURCE_FILE
@@ -230,8 +233,8 @@ void test_status_array() {
                    false,
                "out-of-range IsComplete -> false");
         expect(reinterpret_cast<GetHResultFn>(array_vtable[4])(array, 2) ==
-                   k_e_invalidarg,
-               "out-of-range GetHResult -> E_INVALIDARG");
+                   k_e_index_bound,
+               "out-of-range GetHResult -> E_DSTORAGE_INDEX_BOUND");
         reinterpret_cast<RefFn>(array_vtable[2])(array);
         expect(dstorage_diagnostics().live_status_arrays == 0,
                "released status array is unregistered");
@@ -260,6 +263,22 @@ void test_queue_memory_request() {
     }
     auto* queue_vtable = *reinterpret_cast<std::uint64_t**>(queue);
 
+    // The memory and compressed requests need a memory-source queue:
+    // DSTORAGE_QUEUE_DESC SourceType is checked against the request.
+    QueueDesc mem_desc("sre-test-queue-mem", 8);
+    const std::uint32_t memory_source = 1; // DSTORAGE_REQUEST_SOURCE_MEMORY
+    std::memcpy(mem_desc.bytes, &memory_source, 4);
+    void* mem_queue = nullptr;
+    expect(reinterpret_cast<CreateQueue1Fn>(vtable[10])(
+               factory, mem_desc.bytes, k_dstorage_queue_iid, &mem_queue) == 0 &&
+               mem_queue != nullptr,
+           "CreateQueue1 (memory source type) returns an IDStorageQueueX");
+    if (!mem_queue) {
+        reinterpret_cast<RefFn>(vtable[2])(factory);
+        return;
+    }
+    auto* mem_queue_vtable = *reinterpret_cast<std::uint64_t**>(mem_queue);
+
     void* array = nullptr;
     using CreateStatusArrayFn = std::int32_t (*)(void*, std::uint32_t,
                                                 const char*, const void*,
@@ -285,14 +304,15 @@ void test_queue_memory_request() {
 
     auto* array_vtable = array ? *reinterpret_cast<std::uint64_t**>(array)
                                : nullptr;
-    reinterpret_cast<EnqueueRequestFn>(queue_vtable[3])(queue,
-                                                        request.bytes);
+    reinterpret_cast<EnqueueRequestFn>(mem_queue_vtable[3])(mem_queue,
+                                                             request.bytes);
     if (array) {
-        reinterpret_cast<EnqueueStatusFn>(queue_vtable[4])(queue, array, 0);
+        reinterpret_cast<EnqueueStatusFn>(mem_queue_vtable[4])(mem_queue,
+                                                                array, 0);
         expect(!reinterpret_cast<IsCompleteFn>(array_vtable[3])(array, 0),
                "status entry is pending after EnqueueStatus");
     }
-    reinterpret_cast<SubmitFn>(queue_vtable[6])(queue);
+    reinterpret_cast<SubmitFn>(mem_queue_vtable[6])(mem_queue);
     expect(std::memcmp(source, destination, sizeof(source)) == 0,
            "memory request copied the source into the destination");
     if (array) {
@@ -313,12 +333,13 @@ void test_queue_memory_request() {
     compressed.u32(24, sizeof(destination));
     compressed.u64(32, reinterpret_cast<std::uint64_t>(source));
     compressed.u32(48, sizeof(source));
-    reinterpret_cast<EnqueueRequestFn>(queue_vtable[3])(queue,
-                                                        compressed.bytes);
+    reinterpret_cast<EnqueueRequestFn>(mem_queue_vtable[3])(
+        mem_queue, compressed.bytes);
     if (array) {
         array_vtable = *reinterpret_cast<std::uint64_t**>(array);
-        reinterpret_cast<EnqueueStatusFn>(queue_vtable[4])(queue, array, 0);
-        reinterpret_cast<SubmitFn>(queue_vtable[6])(queue);
+        reinterpret_cast<EnqueueStatusFn>(mem_queue_vtable[4])(mem_queue,
+                                                                array, 0);
+        reinterpret_cast<SubmitFn>(mem_queue_vtable[6])(mem_queue);
         expect(reinterpret_cast<GetHResultFn>(array_vtable[4])(array, 0) ==
                    k_e_notimpl,
                "zlib request reports E_NOTIMPL, never fake success");
@@ -353,8 +374,9 @@ void test_queue_memory_request() {
         reinterpret_cast<EnqueueStatusFn>(queue_vtable[4])(queue, array, 0);
         reinterpret_cast<SubmitFn>(queue_vtable[6])(queue);
         expect(reinterpret_cast<GetHResultFn>(array_vtable[4])(array, 0) ==
-                   k_e_fail,
-               "stale file pointer is rejected with E_FAIL");
+                   k_e_invalid_file_handle,
+               "stale file pointer is rejected with E_DSTORAGE_INVALID_FILE_"
+               "HANDLE");
         reinterpret_cast<RefFn>(array_vtable[2])(array);
     }
     DeleteFileW(path.c_str());
@@ -384,11 +406,212 @@ void test_queue_memory_request() {
     }
     DeleteFileW(live_path.c_str());
 
-    // Queue lifecycle: Close then Release unregisters the object.
+    // Queue lifecycle: Close then Release unregisters the objects.
     reinterpret_cast<void (*)(void*)>(queue_vtable[8])(queue);
     reinterpret_cast<RefFn>(queue_vtable[2])(queue);
+    reinterpret_cast<void (*)(void*)>(mem_queue_vtable[8])(mem_queue);
+    reinterpret_cast<RefFn>(mem_queue_vtable[2])(mem_queue);
     expect(dstorage_diagnostics().live_queues == 0,
-           "released queue is unregistered");
+           "released queues are unregistered");
+    reinterpret_cast<RefFn>(vtable[2])(factory);
+}
+
+// Contract edges agreed with IA 1: documented error codes under misuse and
+// no false success.
+void test_contract_edges() {
+    auto get_factory = reinterpret_cast<GetFactoryFn>(hle("DStorageGetFactory"));
+    if (!get_factory) return;
+    void* factory = nullptr;
+    if (get_factory(k_dstorage_factory_iid, &factory) != 0 || !factory) return;
+    auto* vtable = *reinterpret_cast<std::uint64_t**>(factory);
+
+    using OpenFileFn = std::int32_t (*)(void*, const wchar_t*, const void*,
+                                       void**);
+    using CreateQueueFn = std::int32_t (*)(void*, const void*, const void*,
+                                          void**);
+    using CreateQueue1Fn = std::int32_t (*)(void*, const void*, const void*,
+                                           void**);
+    using CreateStatusArrayFn = std::int32_t (*)(void*, std::uint32_t,
+                                                const char*, const void*,
+                                                void**);
+    using EnqueueRequestFn = void (*)(void*, const void*);
+    using EnqueueStatusFn = void (*)(void*, void*, std::uint32_t);
+    using SubmitFn = void (*)(void*);
+    using IsCompleteFn = bool (*)(void*, std::uint32_t);
+    using GetHResultFn = std::int32_t (*)(void*, std::uint32_t);
+    using GetErrorEventFn = HANDLE (*)(void*);
+    using CloseFn = void (*)(void*);
+    using StagingFn = std::int32_t (*)(void*, std::uint32_t);
+
+    const std::int32_t e_pending = static_cast<std::int32_t>(0x8000000Au);
+    const std::int32_t e_staging_locked =
+        static_cast<std::int32_t>(0x8924001Fu);
+    const std::int32_t e_dest_size = static_cast<std::int32_t>(0x8924000Fu);
+
+    const std::wstring path = make_temp_file("0123456789", 10);
+
+    QueueDesc desc("sre-edge-queue", 2);
+    void* queue = nullptr;
+    expect(reinterpret_cast<CreateQueueFn>(vtable[3])(
+               factory, desc.bytes, k_dstorage_queue_iid, &queue) == 0 &&
+               queue != nullptr,
+           "edge queue created");
+    if (!queue) return;
+    auto* queue_vtable = *reinterpret_cast<std::uint64_t**>(queue);
+
+    void* array = nullptr;
+    expect(reinterpret_cast<CreateStatusArrayFn>(vtable[5])(
+               factory, 1, "sre-edge-status", k_dstorage_status_array_iid,
+               &array) == 0 && array != nullptr,
+           "edge status array created");
+    if (!array) return;
+    auto* array_vtable = *reinterpret_cast<std::uint64_t**>(array);
+
+    void* file = nullptr;
+    expect(reinterpret_cast<OpenFileFn>(vtable[4])(
+               factory, path.c_str(), k_dstorage_file_iid, &file) == 0 &&
+               file != nullptr,
+           "edge file opened");
+    if (!file) return;
+
+    // 1) A pending status entry reports E_PENDING, not S_OK.
+    std::uint8_t destination[16] = {};
+    RawRequest request;
+    request.u64(0, 0); // file source
+    request.u64(8, reinterpret_cast<std::uint64_t>(destination));
+    request.u32(24, sizeof(destination));
+    request.u64(32, reinterpret_cast<std::uint64_t>(file));
+    request.u32(48, 4);
+    reinterpret_cast<EnqueueRequestFn>(queue_vtable[3])(queue, request.bytes);
+    reinterpret_cast<EnqueueStatusFn>(queue_vtable[4])(queue, array, 0);
+    expect(reinterpret_cast<GetHResultFn>(array_vtable[4])(array, 0) ==
+               e_pending,
+           "pending status GetHResult -> E_PENDING");
+    reinterpret_cast<SubmitFn>(queue_vtable[6])(queue);
+    expect(reinterpret_cast<IsCompleteFn>(array_vtable[3])(array, 0),
+           "status entry completes after Submit");
+
+    // 2) destination_size < source_size -> documented code in the status.
+    RawRequest short_request = request;
+    short_request.u32(24, 2);
+    reinterpret_cast<EnqueueRequestFn>(queue_vtable[3])(queue,
+                                                        short_request.bytes);
+    reinterpret_cast<EnqueueStatusFn>(queue_vtable[4])(queue, array, 0);
+    reinterpret_cast<SubmitFn>(queue_vtable[6])(queue);
+    expect(reinterpret_cast<GetHResultFn>(array_vtable[4])(array, 0) ==
+               e_dest_size,
+           "short destination -> E_DSTORAGE_INVALID_DESTINATION_SIZE");
+
+    // 3) EnqueueRequest on a closed queue records E_DSTORAGE_QUEUE_CLOSED.
+    HANDLE error_event =
+        reinterpret_cast<GetErrorEventFn>(queue_vtable[9])(queue);
+    expect(error_event != nullptr, "queue exposes an error event");
+    reinterpret_cast<CloseFn>(queue_vtable[8])(queue);
+    if (error_event) ResetEvent(error_event);
+    reinterpret_cast<EnqueueRequestFn>(queue_vtable[3])(queue, request.bytes);
+    expect(error_event &&
+               WaitForSingleObject(error_event, 0) == WAIT_OBJECT_0,
+           "closed-queue enqueue signals the error event");
+    reinterpret_cast<RefFn>(queue_vtable[2])(queue);
+    reinterpret_cast<RefFn>(array_vtable[2])(array);
+
+    // 4) A stale status array pointer is rejected, not dereferenced.
+    void* stale = nullptr;
+    reinterpret_cast<CreateStatusArrayFn>(vtable[5])(
+        factory, 1, "sre-stale-status", k_dstorage_status_array_iid, &stale);
+    if (stale) {
+        reinterpret_cast<RefFn>(
+            (*reinterpret_cast<std::uint64_t**>(stale))[2])(stale);
+    }
+    QueueDesc desc2("sre-edge-queue2", 2);
+    void* queue2 = nullptr;
+    reinterpret_cast<CreateQueueFn>(vtable[3])(
+        factory, desc2.bytes, k_dstorage_queue_iid, &queue2);
+    if (queue2) {
+        auto* q2 = *reinterpret_cast<std::uint64_t**>(queue2);
+        HANDLE ev2 = reinterpret_cast<GetErrorEventFn>(q2[9])(queue2);
+        if (ev2) ResetEvent(ev2);
+        reinterpret_cast<EnqueueStatusFn>(q2[4])(queue2, stale, 0);
+        expect(ev2 && WaitForSingleObject(ev2, 0) == WAIT_OBJECT_0,
+               "stale status array is rejected");
+        reinterpret_cast<RefFn>(q2[2])(queue2);
+    }
+
+    // 5) Staging is locked by an open file, and by a live queue.
+    expect(reinterpret_cast<StagingFn>(vtable[8])(factory, 0x4000000u) ==
+               e_staging_locked,
+           "staging locked with an open file");
+    auto* file_vtable = *reinterpret_cast<std::uint64_t**>(file);
+    reinterpret_cast<void (*)(void*)>(file_vtable[3])(file); // Close
+    reinterpret_cast<void (*)(void*)>(file_vtable[3])(file); // double Close
+    expect(reinterpret_cast<HANDLE (*)(void*)>(file_vtable[4])(file) ==
+               nullptr,
+           "GetHandle after double Close is null");
+    reinterpret_cast<RefFn>(file_vtable[2])(file);
+    expect(reinterpret_cast<StagingFn>(vtable[8])(factory, 0x4000000u) == 0,
+           "staging change allowed with no live objects");
+    QueueDesc desc3("sre-edge-queue3", 2);
+    void* queue3 = nullptr;
+    reinterpret_cast<CreateQueueFn>(vtable[3])(
+        factory, desc3.bytes, k_dstorage_queue_iid, &queue3);
+    if (queue3) {
+        expect(reinterpret_cast<StagingFn>(vtable[8])(factory, 0x2000000u) ==
+                   e_staging_locked,
+               "staging locked with a live queue");
+        reinterpret_cast<RefFn>(
+            (*reinterpret_cast<std::uint64_t**>(queue3))[2])(queue3);
+    }
+    expect(reinterpret_cast<StagingFn>(vtable[8])(factory, 0x2000000u) == 0,
+           "staging restored to 32 MiB");
+
+    // 6) Options bit 0 (AUTO_SUBMIT_DISABLED) disables the auto-submit.
+    std::uint8_t desc32[32] = {};
+    const std::uint32_t source_type = 1; // memory
+    const std::uint16_t capacity = 4;
+    const char* name = "sre-auto-queue";
+    const std::uint64_t options = 1;
+    std::memcpy(desc32, &source_type, 4);
+    std::memcpy(desc32 + 8, &capacity, 2);
+    std::memcpy(desc32 + 16, &name, 8);
+    std::memcpy(desc32 + 24, &options, 8);
+    void* auto_queue = nullptr;
+    expect(reinterpret_cast<CreateQueue1Fn>(vtable[10])(
+               factory, desc32, k_dstorage_queue_iid, &auto_queue) == 0 &&
+               auto_queue != nullptr,
+           "auto-submit queue created");
+    if (auto_queue) {
+        auto* aq = *reinterpret_cast<std::uint64_t**>(auto_queue);
+        void* auto_array = nullptr;
+        reinterpret_cast<CreateStatusArrayFn>(vtable[5])(
+            factory, 1, "sre-auto-status", k_dstorage_status_array_iid,
+            &auto_array);
+        if (auto_array) {
+            auto* aa = *reinterpret_cast<std::uint64_t**>(auto_array);
+            std::uint8_t src[4] = {1, 2, 3, 4};
+            std::uint8_t dst[4] = {};
+            RawRequest r;
+            r.u64(0, 1ull << 22); // memory source
+            r.u64(8, reinterpret_cast<std::uint64_t>(dst));
+            r.u32(24, sizeof(dst));
+            r.u64(32, reinterpret_cast<std::uint64_t>(src));
+            r.u32(48, sizeof(src));
+            reinterpret_cast<EnqueueStatusFn>(aq[4])(auto_queue, auto_array,
+                                                     0);
+            // 3 requests > capacity/2 (2): without the flag this auto-submits.
+            for (int i = 0; i < 3; ++i) {
+                reinterpret_cast<EnqueueRequestFn>(aq[3])(auto_queue, r.bytes);
+            }
+            expect(!reinterpret_cast<IsCompleteFn>(aa[3])(auto_array, 0),
+                   "Options bit0 disables auto-submit");
+            reinterpret_cast<SubmitFn>(aq[6])(auto_queue);
+            expect(reinterpret_cast<IsCompleteFn>(aa[3])(auto_array, 0),
+                   "status completes on explicit Submit");
+            reinterpret_cast<RefFn>(aa[2])(auto_array);
+        }
+        reinterpret_cast<RefFn>(aq[2])(auto_queue);
+    }
+
+    DeleteFileW(path.c_str());
     reinterpret_cast<RefFn>(vtable[2])(factory);
 }
 #endif
@@ -416,6 +639,7 @@ int main() {
     test_open_file();
     test_status_array();
     test_queue_memory_request();
+    test_contract_edges();
 #endif
     test_argument_validation();
 
