@@ -1,0 +1,6 @@
+# Build outputs
+/build/
+
+# Runtime logs and generated images
+*.log
+/*.png

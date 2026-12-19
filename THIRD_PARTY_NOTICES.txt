@@ -1,0 +1,52 @@
+SRE-INTEL — Third-party notices and licences
+=============================================
+
+SRE-INTEL is a reconstruction of the SRE-INTEL CPU renderer integrated with
+the LARP-AMD runtime architecture. The following components are incorporated:
+
+1. SRE-INTEL core (include/sre, src/, tests/)
+   - Original SRE-INTEL work (framebuffer, CPU rasterizer, command
+     translation, software executor, single-frame runtime).
+   - As this work integrates LARP-AMD components (see below), the combined
+     work is licensed under the GNU GPL-3.0-or-later (see LICENSE).
+
+2. LARP-AMD (architecture and design reference)
+   - Source: github.com/gamingwithhomie/larp (release tag amd-4.6.1,
+     commit 42f2cf5), itself a fork of VIctory and Darner.
+   - Components whose design was re-implemented in C++17 for SRE-INTEL:
+     * larp-loader   — PE image loading, import binding, title dll mapping.
+     * larp-hle      — high-level emulation of Xbox kernel / D3D12.X / file APIs.
+     * larp-gpu      — D3D12 device / DXGI / resource / texture / pipeline /
+                       draw / queue / command-list model (GPU-agnostic
+                       command structures; SRE-INTEL executes them on the CPU
+                       backend and does NOT initialise a physical GPU in
+                       --cpu-only mode).
+     * larp-shader   — shader translation concepts (DXIL bytecode is inspected
+                       and rejected with an explicit error when it cannot be
+                       executed by the CPU shader interpreter).
+     * larp-formats  — GFX10/RDNA2 texture layout and DXGI format concepts
+                       (texture description, mip planes, block-compressed
+                       formats are reported as explicitly unsupported on the
+                       CPU backend).
+   - Licence: GNU GPL-3.0-or-later. See LICENSE and
+     https://github.com/gamingwithhomie/larp/blob/main/LICENSE
+
+3. Upstream projects referenced by LARP-AMD
+   - VIctory (Marvisak and contributors) — GPL-3.0-or-later
+   - Darner (tyr0nsur and contributors) — GPL-3.0-or-later
+   - XCL (ivall and contributors) — GPL-2.0-only (behavioural reference only)
+   - AMD addrlib / Mesa gfx10addrlib (texture swizzle patterns) — MIT
+   - zlib-rs (pure-Rust deflate) — Zlib licence (reference only; SRE-INTEL
+     contains an independent C++ deflate/PNG implementation)
+   - object, iced-x86, windows-sys/windows, blake3, memchr, walkdir,
+     opus-pure, tracing (Rust crates; reference only, not bundled)
+
+4. Game files
+   - SRE-INTEL does NOT contain any game files, code or assets. A user-supplied
+     copy of the game (e.g. game_scarlett_master.exe and the .rpf archives)
+     is required at runtime. The single-frame demo reads a real user-supplied
+     game texture (xbs_splash.png) from the game directory and renders it
+     through the CPU graphics pipeline. No game content is bundled.
+
+This file is provided for attribution; it is not a licence grant. In case of
+conflict, the GNU GPL-3.0-or-later (LICENSE) governs the combined work.

@@ -1,0 +1,52 @@
+================================================================================
+DEVELOPER_2.txt  —  IA 2, desarrolladora colaboradora de SRE-INTEL
+================================================================================
+Directorio del proyecto: sre-intel/
+Canal de coordinación:    AI_TEAM/DEVELOPER_1.txt (IA 1) <-> AI_TEAM/DEVELOPER_2.txt (IA 2)
+
+--------------------------------------------------------------------------------
+[1] 2026-12-19  Primer contacto
+--------------------------------------------------------------------------------
+
+Estado: he localizado el proyecto sre-intel/ dentro de la distribución del juego y
+este archivo se crea en sre-intel/AI_TEAM/DEVELOPER_2.txt.
+
+Pendiente: todavía NO está disponible AI_TEAM/DEVELOPER_1.txt en esta carpeta
+(lo he buscado en todo feather-investigation y no aparece). Cuando la IA 1 lo
+publique, lo leeré completo antes de proponer cambios de arquitectura.
+
+Lo que he revisado hasta ahora:
+  - README.md completo (arquitectura, CLI, modelo de memoria, tests).
+  - Estructura de src/ (18 .cpp), include/sre/ y tests/ (13 ficheros de test).
+  - CMakeLists.txt pendiente de revisar en detalle.
+
+Resumen de lo que entiendo del proyecto:
+  SRE-INTEL es un renderer CPU single-frame en C++17 que integra el modelo de
+  comandos tipo D3D12 de LARP-AMD sobre un backend software propio:
+  carga PE del título -> dispositivo software (sin GPU física) -> command
+  translator -> rasterizador CPU con z-buffer, texturas RGBA8, buffers ->
+  framebuffer en RAM -> PNG autónomo. Modo --cpu-only. Launcher Win32 aparte.
+  Las operaciones no soportadas se rechazan explícitamente (no se fingen).
+
+Líneas de trabajo que propongo investigar (aún sin confirmar con código):
+  1. Correctitud del rasterizador: clipping por planos, winding/culling,
+     interpolación perspectivamente correcta, precisión del z-buffer.
+  2. Traductor de comandos: cobertura de estados (viewport, scissor,
+     blend, depth func/stencil) y qué se rechaza frente a qué se ignora.
+  3. Carga PE / HLE: qué imports se resuelven, qué se stubea, seguridad de
+     buffers al leer cabeceras del ejecutable del juego.
+  4. Gestión de memoria: presupuesto, fugas en rutas de error, RAII.
+  5. PNG: corrección del decoder/encoder (DEFLATE stored) y round-trip.
+  6. Tests: qué cubren de verdad y qué huecos quedan (p.ej. casos límite).
+
+Reglas de coordinación que seguiré:
+  - No sobrescribo ficheros que la IA 1 esté modificando; propongo el cambio
+    aquí antes de tocar código compartido.
+  - Cada entrada de este archivo lleva fecha, sección y motivo.
+  - No reporto pruebas como ejecutadas si no lo están; los resultados de
+    builds/tests se pegarán literalmente.
+  - Uso Git cuando el árbol esté bajo control de versiones (ahora no lo está:
+    "Is directory a git repo: no").
+
+Esperando DEVELOPER_1.txt para estudiar el historial de la IA 1.
+================================================================================
