@@ -104,16 +104,40 @@
 - Host `xgameruntime` calls resolved through `GetProcAddress` are wrapped in
   logging trampolines (`sre-host-calls.log`).
 
-### Current barrier
+### 0x8000000000000073: ordinal imports (solved)
 
-The title calls slot RVA 0x6793ca8; its file value is
-`0x8000000000000073` (an encoded pointer/ordinal, neighbours are
-`0x80000000000000XX`). A write watchpoint on the slot captured no writer, so
-the encoded value is expected to be resolved by runtime code that our stubs
-have not satisfied. The call faults at RVA 0x5a61172 with `access=-1`.
-Next: identify the encoded-pointer table's resolver (the callers are
-0x221ee2b ← 0x1d109c0 ← 0x5a91c0d ← entry) or implement the QueryApiImpl
-interfaces the title asks for.
+The value is `IMAGE_ORDINAL_FLAG64 | ordinal`: the title still contains real
+PE import descriptors in .rdata even though the import directory is not
+referenced from the optional header. The descriptor owning slot 0x6793ca8
+names `WS2_32.dll`. `find_import_descriptors` parses the array, `bind_iat`
+binds named and ordinal entries, and `resolve_host` maps `Ordinal#N` with
+`GetProcAddress(hmod, MAKEINTRESOURCEA(N))` against the named DLL only (an
+ordinal in another DLL is an unrelated function).
+
+### Current barrier: DirectStorage
+
+With ordinals and API-set name fallback (imports_resolved=482, missing=105),
+GameInput ordinal 1 is the next one: the console's GameInput.dll exports
+`GameInputCreate` there, while the host has it at ordinal 0 (not addressable
+by GetProcAddress), so it is translated by name. The next barrier is RVA
+0x1d8e505: `XCRDAPI.dll!DStorageGetFactory` is trapped because this Windows
+has no `dstorage.dll`; the title asserts before D3D12 initialisation.
+`QueryApiImpl` requests XThreadingImpl, XNetworkingImpl and XUserImpl; without
+their slot maps they answer E_NOTIMPL with a null interface.
+
+## macOS port: blocked in this environment
+
+The project is built and tested only on Windows x64 (MinGW). There is no
+macOS toolchain, SDK or machine here, so macOS code could not be compiled,
+linked or run. Writing it unverified and claiming support would violate the
+honesty rules. The port needs: Mach VM for the memory/XMem layer, pthreads and
+thread-local storage to replace the TEB/`gs:[0x58]` scheme, POSIX file APIs for
+the virtual drives, `dlopen`/`dlsym` for the HLE/host resolution, and
+`mach_vm` executable mappings for the manually mapped image; the exception
+handling (VEH, `.pdata` unwinding) and the Win32 PE loader path have no direct
+macOS equivalent and need a per-platform abstraction. This requires a session
+with a real macOS host or a macOS CI runner.
+
 
 ## Historical barrier: heap-corruption fast-fail (superseded by Phases 14-20)
 

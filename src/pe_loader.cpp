@@ -236,6 +236,7 @@ Result load_pe_image(const std::string& path, PeImage& out) {
         const std::uint8_t* dd = opt + 96 + static_cast<std::size_t>(1) * 8;
         const std::uint32_t import_rva = read_le<std::uint32_t>(dd);
         const std::uint32_t import_size = read_le<std::uint32_t>(dd + 4);
+        (void)import_size; // the directory is walked until the null terminator
 
         if (import_rva != 0) {
             const std::size_t import_file_off =

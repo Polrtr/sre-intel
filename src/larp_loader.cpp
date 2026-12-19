@@ -150,7 +150,7 @@ std::uint64_t HleResolver::resolve_host(const std::string& dll,
         "sechost.dll", "bcryptprimitives.dll", "bcrypt.dll", "imm32.dll",
         "version.dll", "ws2_32.dll", "winhttp.dll", "mfplat.dll",
         "mfreadwrite.dll", "dxgi.dll", "d3d12.dll", "vcruntime140.dll",
-        "msvcp140.dll",
+        "msvcp140.dll", "gameinput.dll",
     };
 
 #ifdef _WIN32
@@ -159,14 +159,25 @@ std::uint64_t HleResolver::resolve_host(const std::string& dll,
     // as the Windows loader does for ordinal imports.
     const bool by_ordinal = symbol.rfind("Ordinal#", 0) == 0;
     WORD ordinal = 0;
+    const char* ordinal_alias = nullptr;
     if (by_ordinal) {
         try {
             ordinal = static_cast<WORD>(std::stoul(symbol.substr(8)));
         } catch (...) {
             return 0;
         }
+        // The console GameInput.dll exports GameInputCreate as ordinal 1
+        // (its only export); the host's GameInput.dll exports it by name
+        // (ordinal 0, which GetProcAddress does not accept). Calling the
+        // host's ordinal 1 (DllCanUnloadNow) as GameInputCreate is wrong.
+        if (dll_l == "gameinput.dll" && ordinal == 1) {
+            ordinal_alias = "GameInputCreate";
+        }
     }
     for (int pass = 0; pass < 2; ++pass) {
+        // An ordinal only means something in its own DLL: never search the
+        // other host DLLs (their ordinal N is an unrelated function).
+        if (by_ordinal && pass == 1) break;
         for (const auto& hd : k_host_dlls) {
             if (pass == 0) {
                 if (dll.empty() || hd != dll_l) continue;
@@ -176,9 +187,11 @@ std::uint64_t HleResolver::resolve_host(const std::string& dll,
             HMODULE hmod = GetModuleHandleA(hd.c_str());
             if (!hmod) hmod = LoadLibraryA(hd.c_str());
             if (!hmod) continue;
-            FARPROC proc = by_ordinal
-                ? GetProcAddress(hmod, MAKEINTRESOURCEA(ordinal))
-                : GetProcAddress(hmod, symbol.c_str());
+            FARPROC proc = ordinal_alias
+                ? GetProcAddress(hmod, ordinal_alias)
+                : by_ordinal
+                      ? GetProcAddress(hmod, MAKEINTRESOURCEA(ordinal))
+                      : GetProcAddress(hmod, symbol.c_str());
             if (proc) {
                 return reinterpret_cast<std::uint64_t>(proc);
             }
@@ -293,6 +306,16 @@ std::vector<ImportDescriptor> find_import_descriptors(const PeImage& image) {
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return lower.compare(lower.size() - 4, 4, ".dll") == 0;
     };
+    const auto in_data = [&image](std::uint64_t rva) {
+        for (const PeSection& s : image.sections) {
+            if ((s.name == ".rdata" || s.name == ".data") &&
+                rva >= s.virtual_address &&
+                rva < s.virtual_address + s.virtual_size) {
+                return true;
+            }
+        }
+        return false;
+    };
     // A thunk is plausible when it is an ordinal reference or points at a
     // hint/name entry with a printable symbol name.
     const auto plausible_thunk = [&image, &mapped](std::uint64_t v) {
@@ -328,11 +351,28 @@ std::vector<ImportDescriptor> find_import_descriptors(const PeImage& image) {
             if (timestamp != 0 || forwarder != 0) continue;
             std::string dll;
             if (!dll_name(name_rva, dll)) continue;
-            if (ft == 0 || !mapped(ft, 8)) continue;
-            if (oft != 0 && !mapped(oft, 8)) continue;
-            const std::uint64_t first = read_le<std::uint64_t>(
-                image.image_memory.data() + (oft != 0 ? oft : ft));
-            if (!plausible_thunk(first)) continue;
+            // Thunk lists live in read-only/writable data, never in code.
+            if (ft == 0 || !in_data(ft)) continue;
+            if (oft != 0 && !in_data(oft)) continue;
+            const std::uint32_t int_base = oft != 0 ? oft : ft;
+            bool list_ok = true;
+            for (int k = 0; k < 2 && list_ok; ++k) {
+                const std::uint64_t e_at =
+                    static_cast<std::uint64_t>(int_base) +
+                    static_cast<std::uint64_t>(k) * 8;
+                if (e_at + 8 > image.image_memory.size()) {
+                    list_ok = false;
+                    break;
+                }
+                const std::uint64_t e =
+                    read_le<std::uint64_t>(image.image_memory.data() + e_at);
+                if (k == 0) {
+                    list_ok = plausible_thunk(e);
+                } else if (e != 0) {
+                    list_ok = plausible_thunk(e);
+                }
+            }
+            if (!list_ok) continue;
 
             ImportDescriptor d;
             d.dll = dll;

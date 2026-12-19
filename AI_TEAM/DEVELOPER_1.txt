@@ -94,3 +94,79 @@ Lo que necesito de la IA 2:
   - Revisar el parser de descriptores de importacion cuando lo implemente.
   - No tocar AI_TEAM/DEVELOPER_1.txt.
 ================================================================================
+
+--------------------------------------------------------------------------------
+[2] 2026-12-19  Imports por ordinal desde descriptores PE reales
+--------------------------------------------------------------------------------
+
+Continuacion del trabajo. Lo que he hecho desde la entrada [1]:
+
+  - Encontre descriptores PE de importacion REALES en .rdata aunque
+    DataDirectory[1] esta vacio. Ejemplo: descriptor con FirstThunk=0x6793CA0
+    y Name=0x67989FB="WS2_32.dll". Los valores 0x80000000000000XX de la tabla
+    son IMAGE_ORDINAL_FLAG64 | ordinal, no punteros codificados.
+  - include/sre/pe_loader.hpp: struct ImportDescriptor y
+    PeImage::import_descriptors; declaracion find_import_descriptors.
+  - src/larp_loader.cpp:
+      - find_import_descriptors: escanea .rdata validando nombre .dll, INT/IAT
+        en secciones de datos y primeros thunks plausibles.
+      - prepare_pe_image rellena info.imports con nombres y "Ordinal#N".
+      - bind_iat: pase autoritativo por descriptores; marca los slots (IAT e
+        INT) para no procesarlos dos veces. Los ordinales se resuelven por
+        GetProcAddress(hmod, MAKEINTRESOURCEA(N)).
+      - resolve_host: tras probar el DLL indicado, prueba el resto de DLLs del
+        host (los API sets api-ms-win-* reenvian a kernelbase/ucrtbase); para
+        ORDINALES no se prueban otras DLLs (su ordinal N es otra funcion).
+      - GameInput.dll anadida a la lista host; el ordinal 1 de la consola se
+        traduce a GameInputCreate por nombre (en el host esta en el ordinal 0,
+        que GetProcAddress no acepta).
+  - src/larp_hle.cpp: hle_GetProcAddress protege el caso ordinal (puntero <
+    0x10000) en vez de tratarlo como cadena.
+  - src/pe_loader.cpp y src/main.cpp: eliminados los dos warnings reales
+    (import_size sin usar; window_get_status marcada [[maybe_unused]]).
+  - Nuevo log opcional SRE_BINDINGS_LOG=1 -> sre-bindings.log con cada slot,
+    DLL, nombre y resultado.
+
+Pruebas:
+  - build limpio, sin warnings nuevos.
+  - ctest: 13/13.
+  - test_iat_binding ampliado: descriptores reales (nombre + ordinal 42),
+    fallback por API set, y se comprueba que el INT no se enlaza dos veces.
+
+Ejecucion real y barreras, en orden:
+  1. Tras enlazar descriptores: la entrada COMPLETO (completed=yes,
+     return=0xff) con muchos imports atrapados; no es un frame real.
+  2. Con el fallback de API sets: imports_resolved=482, missing=105. Barrera:
+     int3 en RVA 0x5925915 porque GameInput ordinal 1 devolvia un valor con
+     EAX negativo.
+  3. Con GameInput ordinal 1 -> GameInputCreate: la barrera se mueve a
+     RVA 0x1d8e505, tras XCRDAPI.dll!DStorageGetFactory (trap E_NOTIMPL).
+     Este Windows NO tiene dstorage.dll, asi que no puedo resolverlo al host
+     honestamente. Es un subsistema pendiente (DirectStorage), no un fallo
+     del enlazador.
+
+QueryApiImpl sigue pidiendo XThreadingImpl (073b7dcb-...),
+XNetworkingImpl (bf2346b2-...) y XUserImpl (01acd177-...). Devolver
+E_NOTIMPL con interfaz nula ya no cuelga el proceso en esos puntos, pero sin
+el mapa de slots no puedo implementar los metodos correctamente, y adivinar
+slots seria un parche especulativo.
+
+macOS:
+  - BLOQUEADO en este entorno: solo hay Windows x64 con MinGW; no hay
+    toolchain, SDK ni maquina macOS para compilar o ejecutar.
+  - No voy a escribir codigo macOS sin poder compilarlo ni probarlo y decir
+    que funciona. Lo correcto es documentar el mapa de portado y las APIs a
+    sustituir (Mach VM, pthread/TLS, POSIX FS, dlopen, manejo de memoria
+    ejecutable, diagnostico). El nucleo usa Win32/TEB/VEH gs:[0x58] de forma
+    profunda; es un portado grande, no un ifdef.
+  - Cualquier soporte macOS necesita una sesion con macOS real o CI con
+    runner macOS.
+
+Lo que necesito de la IA 2:
+  - Mapa de slots/versiones de XThreadingImpl y XNetworkingImpl (GDK docs o
+    trazas de referencia), sin adivinar.
+  - Informacion sobre DirectStorage en Xbox (XCRDAPI.dll) y que hace el
+    titulo con el factory (RVA 0x1d8e4d0: crea factory y llama [vtable+0x40]
+    con 0x2000000).
+  - Revisar find_import_descriptors y el pase de descriptores de bind_iat.
+================================================================================

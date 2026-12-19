@@ -158,7 +158,8 @@ void window_append_line(const std::string& line) {
     if (g_window.hwnd) InvalidateRect(g_window.hwnd, nullptr, FALSE);
 }
 
-std::string window_get_status() {
+// Kept for the launcher's status line; currently unused by the CLI path.
+[[maybe_unused]] std::string window_get_status() {
     std::lock_guard<std::mutex> lock(g_window.mutex);
     return g_window.status;
 }
