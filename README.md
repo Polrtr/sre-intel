@@ -1,190 +1,152 @@
-# SRE-INTEL — reconstructed CPU renderer integrated with the LARP-AMD runtime
+# SRE-INTEL
 
-**SRE-INTEL** is a unified, single-frame CPU rendering system built by
-integrating the LARP-AMD runtime architecture (PE loading, D3D12-like command
-model, DXGI/resource concepts, shader translation boundaries) into the
-SRE-INTEL CPU renderer. It renders graphics operations purely in software — no
-dedicated GPU required — and writes exactly one frame to a PNG before exiting.
+**Experimental Xbox Series title-compatibility and CPU software-rendering research.**
 
-This is an **experimental research prototype**. It does **not** claim that a CPU
-can replace a modern GPU for a complete AAA game, and it does **not** claim that
-GTA VI runs. It demonstrates that real game-content frames can be produced by a
-software graphics pipeline on modest hardware.
+SRE-INTEL is a C++17 research prototype that combines a PE loader, Xbox-oriented
+high-level emulation (HLE), D3D12.X-compatible software interfaces, a partial
+DirectStorage HLE, and a CPU rasterization backend.
 
-## What was integrated from LARP-AMD
+> [!WARNING]
+> **Experimental — GTA VI is not playable through this project.** The title can
+> be mapped and its entry point can be investigated under controlled execution,
+> but execution is still blocked in title/runtime initialization. No real
+> in-game frame has been demonstrated. Frames produced by `--single-frame`
+> are renderer test output, not GTA VI gameplay.
 
-LARP-AMD (github.com/gamingwithhomie/larp, tag amd-4.6.1, GPL-3.0-or-later) is
-an Xbox Series compatibility layer. The following architectural components were
-studied and re-implemented in C++17 inside SRE-INTEL:
+## Project status
 
-| LARP-AMD crate | Concept re-implemented in SRE-INTEL |
+Snapshot: **19 December 2026**.
+
+- The repository contains a PE loader, import binding (including ordinal
+  imports), TLS support, virtual-drive/file HLE, title-execution diagnostics,
+  D3D12.X software COM interfaces, and a DirectStorage HLE.
+- A recorded title run passed the DirectStorage factory/file-open path and
+  opened `G:\\appdata0.rpf` through the mounted game drive.
+- The latest owner-reported debugging blocker is in the packcache/packroot
+  object/read path (title RVA `0x51D1ADC`). This is a work-in-progress
+  investigation, not a compatibility milestone.
+- CMake currently defines **15 CTest targets**. The latest full test result
+  recorded in the development handoff is **15/15** on 19 December 2026.
+  This repository cleanup does not rerun the test suite.
+- The software renderer can execute its own test workload and write a PNG.
+  It is not yet consuming a complete real GTA VI graphics command stream.
+
+See [the current technical status](docs/STATUS.md) and
+[the project structure](docs/PROJECT_STRUCTURE.md).
+
+## What is in the repository
+
+| Path | Purpose |
 |---|---|
-| `larp-loader` | PE image loading, import binding, title-DLL mapping (`src/runtime.cpp` PE header read) |
-| `larp-hle` | High-level emulation boundary between the title and the host |
-| `larp-gpu` | D3D12 device / DXGI adapter / resource / texture / pipeline / draw / queue / command-list model — as a **software command model** (`include/sre/d3d12_commands.hpp`, `include/sre/cpu_device.hpp`) |
-| `larp-shader` | Shader translation boundary — real DXIL bytecode is inspected and **rejected explicitly** rather than silently mis-executed |
-| `larp-formats` | GFX10/RDNA2 texture layout and DXGI format concepts (`include/sre/core.hpp` `Format`, texture upload paths) |
+| `src/` | C++ implementation |
+| `include/sre/` | Public/internal project headers |
+| `tests/` | Standalone CTest regression programs |
+| `launcher/` | Native Win32 GUI launcher |
+| `docs/` | Current technical documentation |
+| `development/handoffs/` | Chronological AI-team handoff notes |
+| `archive/` | Dated snapshots and superseded investigation documents |
 
-No LARP-AMD source files are copied verbatim; the designs were re-implemented
-in C++17. The combined work is licensed under **GNU GPL-3.0-or-later** because
-it integrates LARP-AMD-derived designs. See `LICENSE` and
-`THIRD_PARTY_NOTICES.txt`.
+The canonical implementation is in `src/`, `include/`, `tests/`, and
+`launcher/`. Archived copies are not build inputs.
 
-SRE-INTEL does **not** bundle any game files, code or assets. A user-supplied
-copy of the game (e.g. `game_scarlett_master.exe` and the `.rpf` archives) is
-required at runtime.
+## Requirements
 
-## GPU dependence
+The maintained and recorded build environment is:
 
-In `--cpu-only` mode SRE-INTEL:
+- Windows x64
+- CMake 3.20 or newer
+- C++17 compiler
+- MinGW-w64 / GCC (the recorded environment uses GCC 16.2.0)
 
-- enumerates **only** a software adapter (`SRE-INTEL CPU Backend`);
-- never calls `IDXGIFactory::EnumAdapters`, `D3D12CreateDevice`, or any
-  display driver;
-- never creates a physical GPU handle (`hardware_gpu_created()` stays `false`);
-- holds all textures, buffers, pipelines and the framebuffer in system RAM.
+The GUI launcher is Win32-specific. Linux and macOS builds are not currently
+claimed or verified.
 
-This is asserted by the unit test `test_runtime` (`--cpu-only` creates no
-physical GPU).
+## Build and test (Windows CMD)
 
-## Launcher
+Run these commands from the repository root:
 
-`SRE-INTEL.exe` (built from `launcher/`) is a dark Win32 GUI over the same
-runtime: it selects `game_scarlett_master.exe`, runs the in-process load or a
-controlled entry-point execution through the SRE-INTEL CLI, and shows the
-runtime's real log and errors. CPU-only is on by default. See
-`docs/LAUNCHER.md`.
-
-Because Windows file names are case-insensitive, the CLI is
-`sre-intel-cli.exe` (the launcher owns the `SRE-INTEL.exe` name).
-
-## Build
-
-Requirements: CMake 3.20+ and a C++17 compiler (MSVC, GCC/MinGW, or Clang).
-No external image library is used — PNG encode/decode is self-contained.
-
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release -j4
-ctest --test-dir build -C Release --output-on-failure
-```
-
-On Windows with MinGW:
-
-```powershell
+```cmd
 cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release -j4
+cmake --build build -j4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The executable is `build/sre-intel.exe` (MinGW) or `build/Release/sre-intel.exe`
-(MSVC).
+The build produces:
 
-## CLI
+- `build\\sre-intel-cli.exe` — command-line runtime
+- `build\\SRE-INTEL.exe` — Win32 GUI launcher
 
-```
-sre-intel.exe --cpu-only --single-frame [options]
-```
-Options:
+To inspect available CLI options:
 
-| Option | Meaning |
-|---|---|
-| `--cpu-only` | Run without any physical GPU adapter (software backend). Required for the CPU-only path. |
-| `--single-frame` | Initialize, render exactly one frame, write the PNG, and exit. No continuous loop, no FPS target. |
-| `--width N` | Framebuffer width (default: 1280). |
-| `--height N` | Framebuffer height (default: 720). |
-| `--output PATH` | Output PNG path (default: `sre-intel-frame.png`). |
-| `--game-dir DIR` | User-supplied game directory (must contain `game_scarlett_master.exe` and the `.rpf` archives). If set, a real game texture is loaded and rendered through the CPU pipeline. |
-| `--jobs N` | Worker threads (default: 1, suited to modest hardware such as the Intel Core 3 N355 with 8 GB RAM). |
-| `--help` | Show usage. |
-
-Example:
-
-```powershell
-.\build\sre-intel.exe --cpu-only --single-frame --game-dir "C:\path\to\GTA VI"
+```cmd
+build\\sre-intel-cli.exe --help
 ```
 
-This writes `sre-intel-frame.png` (1280×720 by default) and exits. It does **not**
-loop, does not target any FPS, and processes exactly one frame.
+## Running the renderer test workload
 
-## Architecture (unified)
-
-```
-User-supplied game dir  ──►  PE header read (title identification)
-                                  │
-                                  ▼
-                    CPU-only software device (no GPU)
-                                  │
-              D3D12-like command buffer  ──►  CommandTranslator
-                                  │              (validates, rejects unsupported ops)
-                                  ▼
-                    CPU graphics backend (software)
-              - screen-space + clip-space rasterizer
-              - perspective-correct attribute interpolation
-              - Z-buffer depth test
-              - texture upload/sampling (RGBA8)
-              - vertex / index / constant buffers
-              - resource barriers, render targets, depth-stencil
-                                  │
-                                  ▼
-                          Framebuffer (RGBA8 + float Z, RAM)
-                                  │
-                                  ▼
-                          PNG encoder (self-contained, stored DEFLATE)
-                                  │
-                                  ▼
-                         sre-intel-frame.png  ──►  exit
+```cmd
+build\\sre-intel-cli.exe --cpu-only --single-frame --output sre-intel-frame.png
 ```
 
-Operations that cannot be translated to the CPU backend (compute dispatches,
-ray tracing, block-compressed textures, real DXIL shaders, etc.) are rejected
-explicitly with a descriptive error — never silently faked.
+This runs the CPU backend's single-frame test workload and writes a PNG. It
+does **not** execute GTA VI or produce an in-game frame.
 
-## Memory model (optimized for 8 GB RAM, Intel UHD)
+## Controlled title investigation
 
-- Single bounded framebuffer (RGB8 + float32 depth ≈ 8 bytes/pixel).
-- Configurable memory budget for textures+buffers (default 256 MiB);
-  oversized allocations are rejected rather than allowed to exhaust RAM.
-- No persistent GPU allocations; all temporary memory is released at shutdown.
-- Single-threaded by default; worker count configurable (`--jobs`).
-- Streaming-style uploads: textures/buffers are uploaded once per frame and
-  the working set is small enough to fit in RAM.
+Use a legally obtained, user-supplied game directory. The repository does not
+contain the game executable, game archives, proprietary assets, or extracted
+game files.
 
-## Tests
+```cmd
+build\\sre-intel-cli.exe --cpu-only --execute-entry --timeout-ms 6000 --game-dir "D:\\Path\\To\\Game"
+```
 
-Seven self-contained CTest executables cover:
+This is a diagnostic execution path, not a game launcher or a promise that the
+title will complete startup. The watchdog and fault diagnostics exist so
+failures remain visible instead of being reported as success.
 
-1. `sre_tests` — original SRE-INTEL regression tests (framebuffer, translation,
-   depth testing).
-2. `test_runtime` — runtime init/shutdown, `--cpu-only` creates no physical GPU,
-   game header loading.
-3. `test_translation` — command translation for clear/draw/clear-RT/clear-DS;
-   unsupported ops rejected explicitly.
-4. `test_backend` — software rasterizer, depth test, texture upload/sampling,
-   indexed draws, memory budget enforcement.
-5. `test_framebuffer` — PPM/PNG write, PNG encode/decode round-trip, read-back.
-6. `test_memory` — allocation tracking, budget rejection, release on reset.
-7. `test_single_frame` — init → (optional game load) → render one frame → write
-   PNG → shutdown → release all memory; asserts non-black real output.
+## Architecture at a glance
 
-Run: `ctest --test-dir build -C Release --output-on-failure`
+```text
+User-supplied title files
+        |
+        v
+PE parsing / mapping / relocations / import binding
+        |
+        v
+Xbox HLE + virtual filesystems + runtime support
+        |
+        v
+Controlled title execution
+        |
+        +---- D3D12.X software COM interfaces
+        |
+        +---- DirectStorage HLE
+        |
+        v
+CPU software device / rasterizer
+        |
+        v
+Framebuffer in system RAM -> PNG test output
+```
 
-## What this does and does not show
+The graphics backend explicitly rejects operations it does not implement.
+Unsupported compute, ray tracing, shader bytecode, formats, or other features
+must not be treated as successfully emulated.
 
-- It **does**: initialize a software runtime, load a real game-title PE header,
-  translate real D3D12-style graphics commands, execute them on a CPU
-  rasterizer with real depth testing and texture sampling, render a full frame
-  containing real game content (`xbs_splash.png` from the GTA VI directory),
-  write it as `sre-intel-frame.png`, release all memory, and exit — without
-  ever touching a physical GPU.
+## Honest limitations
 
-- It **does not**: run the full game, execute title code, implement a complete
-  D3D12 driver, perform compute/ray-tracing, decode block-compressed textures,
-  or prove that GTA VI is playable. Those operations are listed as explicitly
-  unsupported and rejected with clear errors.
+- No claim of full GTA VI execution, gameplay, or playability.
+- No verified real in-game frame or complete title-generated render stream.
+- D3D12.X and DirectStorage coverage is partial, not a complete console runtime.
+- DXIL/shader translation and unsupported GPU operations remain incomplete.
+- Performance is workload-dependent; no FPS target or performance guarantee is
+  implied by a successful test.
+- The launcher reports actual runtime state and errors; it does not simulate a
+  successful game launch.
 
-## Licence
+## Licensing and third-party notices
 
-GNU GPL-3.0-or-later (see `LICENSE`), because the project integrates
-LARP-AMD-derived designs (also GPL-3.0-or-later). Third-party attributions are
-in `THIRD_PARTY_NOTICES.txt`. No game content is bundled.
+The repository includes its declared license in [LICENSE](LICENSE) and
+attribution details in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+No proprietary game files are intended to be stored in this repository.
